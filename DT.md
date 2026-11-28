@@ -169,6 +169,7 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
 - 🟢 **[x] Paramètres du firmware (`config.g`, Z) modifiés** (confirmé par l'utilisateur, 2026-10-26). Rappel arrêté. **Salon (MFR 2026) passé : récompense spéciale pour l'originalité du projet.** ⬛ **Le Benchy n'a toujours PAS été imprimé.**
 - 🟢 **[x] Champ scalaire multibranche : ESSAYÉ (2026-10-19, par Claude à la demande de l'utilisateur), verdict dans `CLAUDE.md` #78.** Résultat MITIGÉ, comme les mécanismes précédents : `multibranch=True, multibranch_direction_mode="up"` (variante `mbr_up`) divise par ~2 la matière sans appui sur death (−56 %) et benchy (−53 %), neutre sur real_overhang/dino/l_shape/l-triple, mais dégrade fig (+17 %) et deer (+23 %). Reste opt-in. Rappel arrêté.
 - ⚠️ **[ ] Modifier le décalage pivot-pointe de la nouvelle tête XYZAB** (40 mm par défaut, provisoire ; utilisateur, 2026-11-27 : « me rappeler de le modifier »).
+- ⚠️ **[ ] Exporter la tête XYZAB en GLB depuis la CAO** (utilisateur, 2026-11-28 : « noter ça dans les Rappels Permanents ») : remplacera l'enveloppe provisoire `toolhead_envelope` (limite #97).
 - Contexte : MFR 2026 commence ~2026-10-23. Le lot nocturne tourne sur la voie **Bird**.
 
 ## Ce qui a été développé

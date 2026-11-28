@@ -68,6 +68,9 @@ que lorsque l'utilisateur dit l'avoir fait et que la case est cochée dans `DT.m
 3. **Modifier le décalage pivot-pointe de la nouvelle tête XYZAB** (40 mm par défaut, valeur provisoire donnée
    par l'utilisateur le 2026-11-27 : « me rappeler de le modifier »). À rappeler à chaque réponse jusqu'à ce que
    l'utilisateur donne la vraie valeur et que la case soit cochée dans `DT.md`.
+4. **Exporter la tête XYZAB en GLB depuis la CAO** (demande de l'utilisateur, 2026-11-28 : « noter ça dans les
+   Rappels Permanents »). Elle remplacera l'enveloppe provisoire `toolhead_envelope` de `res/machines/apex-xyzab.json`
+   (limite #97). À rappeler à chaque réponse jusqu'à réception du fichier et case cochée dans `DT.md`.
 
 ## LIMITES DE QUALITÉ NON NÉGOCIABLES (décision de l'utilisateur, 2026-11-01)
 
