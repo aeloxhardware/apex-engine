@@ -21,9 +21,20 @@ from typing import Optional
 
 import numpy as np
 
+from core import progress as _progress
 from core.mesh_types import Layer, MachineProfile, ScalarField, TetMesh
 from element_ardor import step6_toolpath2d as s6
 from element_ardor.skin import carve, paths as skin_paths, print_order, zones
+
+# Parts de la barre de l'etape 6 quand le lissage y est joue (R-017). Elles se lisent sur le chronometrage du Benchy
+# basse resolution (2026-11-29, 64 s) : remplissage du corps 5 %, accessibilite P2 3 %, boucle de rognage 25 %,
+# premier controle (creusement + remplissage + P5 exhaustif) ~45 %, le reste aux tours d'exclusion. Ce ne sont que
+# des PLACES sur la barre : la fraction emise a l'interieur de chaque phase est du travail reellement termine.
+_BAR_FILL_BODY = (0.00, 0.05)
+_BAR_ACCESS = (0.05, 0.10)
+_BAR_TRIM = (0.10, 0.35)
+_BAR_FIRST_CHECK = (0.35, 0.80)
+_BAR_EXCLUSION = (0.80, 0.99)
 
 
 @dataclass
@@ -122,6 +133,7 @@ class _SkinRun:
         skin = traced = p5 = None
         options = print_order.CheckOptions(tolerance=params.head_tolerance_deg, plate_r=plate_r)
         for it in range(1, params.max_iter + 1):
+            _progress.report(it - 1, params.max_iter)      # tours termines sur le maximum (la boucle peut finir avant)
             skin = self.timed("P2 partition", zones.partition, z, trim_points=trim, trim_radius=params.trim_radius,
                               retime=retime, latest_band=params.latest_band)
             for real in ((False, True) if use_proxy else (True,)):
@@ -129,8 +141,9 @@ class _SkinRun:
                                      skin_paths.TraceOptions(pattern=params.pattern, thickness=params.thickness),
                                      cache=cache) if real
                           else self.timed("P4 substitut", skin_paths.proxy, skin, params.thickness))
-                p5 = self.timed("P5 controle (boucle)", print_order.order_and_check, body_uncarved, skin, traced,
-                                machine, loop_sim, np.zeros(3), options)
+                with _progress.phase((it - 1) / params.max_iter, it / params.max_iter):   # la tranche de ce tour
+                    p5 = self.timed("P5 controle (boucle)", print_order.order_and_check, body_uncarved, skin,
+                                    traced, machine, loop_sim, np.zeros(3), options)
                 new = p5["collision_points"]
                 self.say(f"tour {it}{'' if real else ' (substitut)'} : {len(new)} point(s) de collision, "
                          f"{len(p5['excluded'])} zone(s) en contact")
@@ -152,11 +165,25 @@ class _SkinRun:
         cp = carve.CarveParams(thickness=params.thickness)
         keep = (skin["zone"] >= 0) & ~np.isin(skin["zone"], list(excluded))
         zone_faces = skin["faces"][keep]
-        carved, _rep = self.timed("P3 creusement", carve.carve_layers, self.layers, self.tet_mesh, self.scalar_field,
-                                  carve.ZoneDistance(skin["vertices"], zone_faces, cp), cp)
-        filled_c = self.timed("remplissage du corps creuse (etape 6)", s6.run, carved, self.mesh_data,
-                              self.overhang_map, self.toolpath2d_params)
+        with _progress.phase(0.0, 0.3):
+            carved, _rep = self.timed("P3 creusement", carve.carve_layers, self.layers, self.tet_mesh,
+                                      self.scalar_field, carve.ZoneDistance(skin["vertices"], zone_faces, cp), cp)
+        with _progress.phase(0.3, 1.0):
+            filled_c = self.timed("remplissage du corps creuse (etape 6)", s6.run, carved, self.mesh_data,
+                                  self.overhang_map, self.toolpath2d_params)
         return filled_c, body_from_layers(filled_c)
+
+    def carved_and_checked(self, skin, traced, excluded, machine, full_sim, plate_r):
+        """Creuse le corps, le remplit, puis controle exhaustivement la tete (P5) en retirant `excluded`. Rend
+        `(couches creusees, corps, p5)`. Occupe la phase courante de la barre : 40 % creusement et remplissage."""
+        with _progress.phase(0.0, 0.4):
+            body_layers, body = self.carved_body(skin, sorted(excluded))
+        with _progress.phase(0.4, 1.0):
+            p5 = self.timed("P5 controle (exhaustif)", print_order.order_and_check, body, skin, traced, machine,
+                            full_sim, np.zeros(3),
+                            print_order.CheckOptions(tolerance=self.params.head_tolerance_deg, plate_r=plate_r,
+                                                    exclude=tuple(sorted(excluded))))
+        return body_layers, body, p5
 
 
 def _split_hits(p5: dict) -> tuple[list, list]:
@@ -194,27 +221,28 @@ def run(
     plate_r = params.plate_radius or getattr(machine, "platform_radius", None)
     if plate_r is None:
         raise ValueError("lissage de surface : ni SkinParams.plate_radius ni MachineProfile.platform_radius")
-    offset = np.zeros(3)
     t0 = time.time()
-    filled = timed("remplissage du corps (etape 6)", s6.run, layers, mesh_data, overhang_map, toolpath2d_params)
+    with _progress.phase(*_BAR_FILL_BODY):
+        filled = timed("remplissage du corps (etape 6)", s6.run, layers, mesh_data, overhang_map, toolpath2d_params)
     body_uncarved = body_from_layers(filled)
     isovalues = np.sort(np.unique([l.isovalue for l in layers]))
-    z = timed("P2 accessibilite", zones.compute, tet_mesh, scalar_field, isovalues, machine, sim,
-              zones.SkinZoneParams(head_tolerance_deg=params.head_tolerance_deg,
-                                   head_sample_spacing=params.head_sample_spacing,
-                                   stair_min_deg=params.stair_min_deg, stair_max_deg=params.stair_max_deg),
-              zones.ZoneSampling(face_sample=params.face_sample, surface=(mesh_data.vertices, mesh_data.faces),
-                                 workers=params.workers, clear_of=_conform_clearance(inputs, params)))
+    with _progress.phase(*_BAR_ACCESS):
+        z = timed("P2 accessibilite", zones.compute, tet_mesh, scalar_field, isovalues, machine, sim,
+                  zones.SkinZoneParams(head_tolerance_deg=params.head_tolerance_deg,
+                                       head_sample_spacing=params.head_sample_spacing,
+                                       stair_min_deg=params.stair_min_deg, stair_max_deg=params.stair_max_deg),
+                  zones.ZoneSampling(face_sample=params.face_sample, surface=(mesh_data.vertices, mesh_data.faces),
+                                     workers=params.workers, clear_of=_conform_clearance(inputs, params)))
+    _progress.milestone(_BAR_ACCESS[1])
     loop_sim = replace(sim, path_sampling_step=params.loop_sampling)
     full_sim = replace(sim, path_sampling_step=0.0)
-    skin, traced, p5, clean, it = ctx.trim_loop(z, body_uncarved, machine, loop_sim, plate_r)
+    with _progress.phase(*_BAR_TRIM):
+        skin, traced, p5, clean, it = ctx.trim_loop(z, body_uncarved, machine, loop_sim, plate_r)
 
     excluded: set[int] = set()
     if clean:
-        body_layers, body = ctx.carved_body(skin)
-        p5 = timed("P5 controle (exhaustif)", print_order.order_and_check, body, skin, traced, machine, full_sim,
-                   offset,
-                   print_order.CheckOptions(tolerance=params.head_tolerance_deg, plate_r=plate_r))
+        with _progress.phase(*_BAR_FIRST_CHECK):
+            body_layers, body, p5 = ctx.carved_and_checked(skin, traced, [], machine, full_sim, plate_r)
         if not p5["collision_points"]:
             say(f"zero collision (verifie sur le corps creuse) en {time.time() - t0:.0f} s")
             return SkinResult(body_layers, body, skin, traced, p5, it, True, [], ctx.messages, ctx.timings)
@@ -224,11 +252,10 @@ def run(
     excluded |= set(int(zz) for zz in p5["excluded"])
     body_layers, body = None, None
     for r in range(1, params.exclusion_rounds + 1):
-        body_layers, body = ctx.carved_body(skin, sorted(excluded))
-        p5 = timed("P5 controle (exhaustif)", print_order.order_and_check, body, skin, traced, machine, full_sim,
-                   offset,
-                   print_order.CheckOptions(tolerance=params.head_tolerance_deg, plate_r=plate_r,
-                                            exclude=tuple(sorted(excluded))))
+        lo, hi = _BAR_EXCLUSION       # chaque tour de la boucle d'exclusion a sa tranche de la fin de la barre
+        width = (hi - lo) / params.exclusion_rounds
+        with _progress.phase(lo + width * (r - 1), lo + width * r):
+            body_layers, body, p5 = ctx.carved_and_checked(skin, traced, excluded, machine, full_sim, plate_r)
         say(f"exclusion {r} : zones retirees {sorted(excluded)}, points restants {len(p5['collision_points'])}")
         if not p5["collision_points"]:
             break

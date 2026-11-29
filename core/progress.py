@@ -84,15 +84,28 @@ def end() -> None:
 
 @contextlib.contextmanager
 def phase(lo: float, hi: float):
-    """Les appels de `report`/`milestone` du bloc occupent [lo, hi] de la barre de l'etape."""
+    """Les appels de `report`/`milestone` du bloc occupent [lo, hi] de la phase COURANTE (donc de la barre de
+    l'etape hors de toute phase) : les phases s'emboitent, une sous-phase se place dans sa phase mere."""
     st = runtime.state()
     with st.lock:
-        previous, st.progress_scale = st.progress_scale, (lo, hi)
+        previous = st.progress_scale
+        base, width = previous[0], previous[1] - previous[0]
+        st.progress_scale = (base + width * lo, base + width * hi)
     try:
         yield
     finally:
         with st.lock:
             st.progress_scale = previous
+
+
+def split(weights: dict) -> dict:
+    """Partage [0, 1] entre les phases de poids > 0 (dans l'ordre) : `{nom: (lo, hi)}`, pour `phase(*bornes[nom])`."""
+    total = sum(weights.values()) or 1.0
+    bounds, acc = {}, 0.0
+    for name, w in weights.items():
+        bounds[name] = (acc / total, (acc + w) / total)
+        acc += w
+    return bounds
 
 
 def milestone(fraction: float) -> None:

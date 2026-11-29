@@ -27,6 +27,7 @@ from typing import Optional
 import numpy as np
 from scipy.spatial import cKDTree
 
+from core import progress as _progress
 from core.mesh_types import Layer, ScalarField, TetMesh
 from element_ardor import step5_layers as s5
 from element_ardor.skin.zones import barycentric
@@ -300,7 +301,8 @@ def carve_layers(
     weld = params.weld_tolerance_factor * scale
     report.nodes_in_skin = int((node_psi < 0).sum())
     out: list[Layer] = []
-    for layer in layers:
+    for done, layer in enumerate(layers):
+        _progress.report(done, len(layers))      # R-017 : couches deja creusees
         iso = float(layer.isovalue)
         cut_tets = (tet_min <= iso) & (iso <= tet_max)
         if not (cut_tets & near_tet).any():

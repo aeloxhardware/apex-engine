@@ -46,6 +46,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from core import progress as _progress  # noqa: E402
 from element_ardor.skin._memory import check_memory  # noqa: E402
 from element_ardor.step8_machine_toolpath import Step8Params, _RawPoint, _resolve_all_axis_angles_coupled  # noqa: E402
 from element_ardor.step8_machine_toolpath import _resolve_axis_angles  # noqa: E402
@@ -165,7 +166,8 @@ def _check_native(native_cls, sequence, ctx: _NativeCheckContext, report, collis
                      for spec in machine.rotation_axes]).reshape(-1, 3)
     head = np.ascontiguousarray(head, dtype=float)
     tested = 0
-    for kind, ref in sequence:
+    for done, (kind, ref) in enumerate(sequence):
+        _progress.report(done, len(sequence))      # R-017 : elements (couche du corps, zone de peau) deja controles
         if kind == "body":
             pts, starts = _lines([t - offset for t in body[ref]["toolpath_3d"]])
             index.add_polylines(pts, starts, densify)
@@ -354,7 +356,8 @@ def _check_python(sequence, ctx: _CheckContext) -> int:
     body_pts, body_tree, body_upto = [], None, -1
     skin_pts = []
     tested = 0
-    for kind, ref in sequence:
+    for done, (kind, ref) in enumerate(sequence):
+        _progress.report(done, len(sequence))      # R-017 : elements deja controles
         if kind == "body":
             body_pts.extend(_dense([t - ctx.offset for t in ctx.body[ref]["toolpath_3d"]]))
             continue
