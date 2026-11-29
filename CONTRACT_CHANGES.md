@@ -4,6 +4,14 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Contrat 15 (2026-11-29, alpha-0.2.3.1.11.0.15.222) : le numero passe de 14 a 15 (G-code XYZAB change)
+- Machine XYZAB seule (limite #98) : les angles A et B forment une suite continue, un seul des deux jeux equivalents
+  ((A, B) ou (A + 180, 180 - B)) ; avant, la tete faisait des demi-tours entre deux points, pivot jusqu'a 40 mm sous le
+  plateau. Le G-code XYZAB change (Benchy : 1 640 865 -> 399 763 lignes) ; les `axis_angles` de la trajectoire aussi.
+- Aetheris-4 (machine par defaut) : G-code inchange. Aucun champ ajoute, retire ou renomme.
+- Ce que l'interface doit faire : `APEX_CONTRACT_VERSION = 15`, `pnpm schema:sync`. Tout G-code XYZAB anterieur est
+  DANGEREUX pour une vraie machine : a retrancher.
+
 ## Sans changement (2026-11-28, alpha-0.2.3.1.11.0.9.221) : le numero du contrat NE CHANGE PAS (reste 14)
 G-code XYZAB ecrit par le noyau C++ quand `runtime.native` est vrai : fichier identique a l'octet (Benchy). Seul le sens de
 `runtime.gcode_workers` s'etend : nombre de fils du noyau (null = tous les coeurs), comme avant le nombre de processus

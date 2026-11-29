@@ -75,6 +75,14 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
 - [x] Éventail (`lean_deg` = 30°, ponts seuls, machines à tête libre) : sans appui le long de l'axe de la buse Benchy
   68,5 → 22,4 mm, death 801 → 251, turkish 153 → 134 ; l'étape 9b mesurait à la verticale (mauvaise référence).
 - [ ] Éventail : +36 % de rétractions sur le Benchy.
+- [x] **XYZAB, demi-tours de tête (2026-11-29, limite #98, contrat 15)** : deux jeux d'angles pour une même direction,
+  l'étape 8 passait de l'un à l'autre (Benchy : 19 753 sauts, pivot jusqu'à 40 mm sous le plateau dans le G-code). Un
+  seul jeu continu (étape 8, étape 10, garde-fou du G-code) : 0 saut, pivot ≥ 40,2 mm, G-code 1,64 M → 0,40 M lignes.
+- [ ] XYZAB : contrôler le balayage de la tête ENTRE deux points (plateau, matière) dans le G-code, pas seulement aux points.
+- [ ] XYZAB : 61 collisions à l'étape 9 sur le Benchy le 2026-11-29 (0 le 2026-11-28), avec comme sans la limite #98.
+- [ ] **Toit de la cabine (capture du 2026-11-29)** : la capture est sur l'Aetheris-4, où l'éventail est coupé (C imposé
+  par la position) : pont à plat, attendu. Sur la XYZAB, coupe y = 0 du Benchy : le toit penche de 15 à 22° mais ne se
+  referme pas en éventail depuis les deux parois comme sur le dessin. L'interface ne propose pas encore la XYZAB (R-045).
 - [ ] Observé : le nombre de points de trajectoire diffère entre natif et Python (l_shape, Aetheris-4 : 18 197 contre
   22 380), dans l'arbre de travail qui contient les changements non commités d'une autre session.
 

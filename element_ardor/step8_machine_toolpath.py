@@ -58,6 +58,7 @@ from core.mesh_types import (
 )
 from element_ardor.step6_toolpath2d import _lift_to_3d
 
+from core.head_ab_angles import continuous_angles
 from element_ardor.step8_params import (  # noqa: F401  (réexport : imports existants)
     Step8Params,
     ToolpathResolutionError,
@@ -187,6 +188,10 @@ def resolve_raw_points(
         # axes coordonnes par le firmware : angles exacts (voir clamp_angle_rates).
         # Listes neuves, propres a cet appel : aucune recopie necessaire.
         smoothed_angles = resolved_angles
+
+    if getattr(machine_profile, "kinematics", "polar") == "head-ab" and len(smoothed_angles):
+        # limite #98 : un seul des deux jeux d'angles equivalents, continu d'un point a l'autre
+        smoothed_angles = continuous_angles(smoothed_angles, axes).tolist()
 
     return _assemble_machine_toolpath(raw_points, smoothed_angles, residual_errors, params)
 

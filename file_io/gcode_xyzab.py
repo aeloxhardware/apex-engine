@@ -37,6 +37,7 @@ from typing import Optional
 import numpy as np
 
 from core import line_types
+from core import head_ab_angles
 from core.geometry_utils import head_directions
 from file_io import kinematics_description as _kin
 
@@ -290,6 +291,8 @@ def export(toolpath: dict, machine, params, path: Optional[str] = None):
     L = float(machine.pivot_to_tip if getattr(machine, "pivot_to_tip", None) is not None else params.pivot_to_tip)
     rep = GcodeReport()
     out = _header(params, machine, L)
+    if len(pos) and head_ab_angles.jumps(ang):          # garde-fou : jamais de demi-tour de tete (limite #98)
+        ang = head_ab_angles.continuous_angles(ang, axes)
     if len(pos):
         if params.tip_at_bead_top:
             half = np.where(skin, params.skin_thickness, params.layer_height) * 0.5

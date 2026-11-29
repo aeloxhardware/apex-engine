@@ -31,7 +31,7 @@ from typing import Callable, Optional
 import numpy as np
 import trimesh
 
-from core import _cpp
+from core import _cpp, head_ab_angles
 from core import progress as _progress
 from core.geometry_utils import _rodrigues_rotate_single, composed_rotation_angles_and_directions
 from core.mesh_types import (
@@ -126,7 +126,22 @@ def run(
     for iteration in range(1, max(params.max_adjustment_iterations, 0) + 1):
         if adjuster.run_iteration(iteration):
             break
-    return adjuster.finish()
+    adjusted, report = adjuster.finish()
+    return _continuous_head_ab(adjusted, machine_profile), report
+
+
+def _continuous_head_ab(toolpath: ToolpathMachine, machine_profile: MachineProfile) -> ToolpathMachine:
+    """Machine XYZAB : les reorientations de cette etape peuvent prendre l'autre jeu d'angles equivalent d'un
+    point ; on rend la suite continue (limite #98, `core/head_ab_angles.py`)."""
+    if getattr(machine_profile, "kinematics", "polar") != "head-ab" or not toolpath.points:
+        return toolpath
+    ang = np.array([p.axis_angles for p in toolpath.points], dtype=float)
+    if not head_ab_angles.jumps(ang):
+        return toolpath
+    new = head_ab_angles.continuous_angles(ang, machine_profile.rotation_axes)
+    points = [replace(p, axis_angles=[float(v) for v in new[i]]) if not np.array_equal(new[i], ang[i]) else p
+              for i, p in enumerate(toolpath.points)]
+    return replace(toolpath, points=points)
 
 
 class _Adjuster:

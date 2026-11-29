@@ -66,3 +66,4 @@ Les numéros sont ceux cités partout dans le code (`limite #NN`). Mesures chiff
 | [95](095.md) | Dessus des couches conformes et dessus plats en dentelle selon la finesse du maillage : grille des isovaleurs calée sur les surfaces parallèles aux couches (Benchy à la finesse 0,8 de l'interface, 2026-11-26) |
 | [96](096.md) | Calage des couches universel : champ exact sous les surfaces rendues parallèles et propres, étendue jugée contre l'épaisseur de couche, plafonds plats calés (Benchy basse résolution, 2026-11-27) |
 | [97](097.md) | Machine XYZAB (tête A puis B, plateau en Y) : profil, G-code du pivot écrit en parallèle, enveloppe de tête, borne de hauteur à deux axes, appui le long de l'axe de la buse, éventail sous les ponts (2026-11-28) |
+| [98](098.md) | Machine XYZAB : deux jeux d'angles pour une même direction de buse, demi-tours de tête dans le G-code (pivot jusqu'à 40 mm sous le plateau), un seul jeu continu (2026-11-29, contrat 15) |
