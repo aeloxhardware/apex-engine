@@ -41,7 +41,8 @@ class RuntimeOptions:
     tetgen_log: Optional[str] = None       # fichier ou TetGen journalise ses phases (diagnostic seulement)
     speculative_tetgen: bool = True        # tentative finale lancee en parallele de la sonde (step1)
     step6_threads: Optional[int] = None    # fils de step6 ; None = min(8, coeurs)
-    gcode_workers: Optional[int] = None    # processus qui ecrivent le texte du G-code ; None = min(8, coeurs)
+    gcode_workers: Optional[int] = None    # G-code XYZAB : fils du noyau C++ (None = tous les coeurs) ou, en Python,
+                                           # processus qui ecrivent le texte (None = min(8, coeurs))
 
 
 @dataclass

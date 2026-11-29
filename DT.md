@@ -65,7 +65,13 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
   (limite #97). Machine optionnelle, l'Aetheris-4 reste par défaut.
 - [x] XYZAB (2026-11-28, limite #97) : G-code écrit en parallèle (Benchy ≈ 9 min → 4 s), enveloppe de tête provisoire
   (collisions vérifiées), borne de hauteur à deux axes, bloc chiffré, `main.py machines` pour l'interface (R-045).
-- [ ] XYZAB : modèle 3D réel de la tête (export GLB de la CAO), dégagements contrôlés contre la matière, texte natif.
+- [ ] XYZAB : modèle 3D réel de la tête (export GLB de la CAO), dégagements contrôlés contre la matière.
+- [x] XYZAB, G-code en C++ multi-cœur (2026-11-28, limite #97) : écriture du Benchy 5,2 → 1,26 s (noyau 0,30 s),
+  fichier identique à l'octet au Python. Profil du pipeline du Benchy (XYZAB, natif) : tétraèdres 2,7 s, champ 10,5 s,
+  couches 13,0 s, trajectoires 2D 3,7 s, trajectoire machine 4,0 s, collisions 1,2 s, ajustement 0,6 s (36,8 s).
+- [ ] GPU (Vulkan) pour le G-code : gain possible ≤ 0,3 s ; exige le SDK Vulkan (glslc), absent ; GLSL n'a ni sinus ni
+  cosinus en double précision. En attente de la décision de l'utilisateur. Les vrais gisements : champ et couches.
+- [ ] `main.py --output-gcode` exporte hors du run de `params.runtime` : toujours le chemin Python (défaut antérieur).
 - [x] Éventail (`lean_deg` = 30°, ponts seuls, machines à tête libre) : sans appui le long de l'axe de la buse Benchy
   68,5 → 22,4 mm, death 801 → 251, turkish 153 → 134 ; l'étape 9b mesurait à la verticale (mauvaise référence).
 - [ ] Éventail : +36 % de rétractions sur le Benchy.

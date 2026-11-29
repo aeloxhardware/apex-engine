@@ -18,6 +18,11 @@ parallelisee ») :
   2. la mise en texte, independante d'un morceau de trajectoire a l'autre, est repartie entre des processus
      (`RuntimeOptions.gcode_workers`). Le texte ne depend pas du nombre de processus.
 Avant : une boucle Python point par point, environ 9 min pour un Benchy.
+
+Noyau C++ (2026-11-28, demande de l'utilisateur : « parallelise la generation du code G ») : avec le chemin natif
+(`RuntimeOptions.native`), decoupage, lignes et texte se font dans `apex_core.gcode_xyzab_body`, un bloc contigu de
+mouvements par fil (`gcode_workers` fils, tous les coeurs par defaut). Le Python ci-dessous reste l'oracle du test
+d'equivalence (tests/test_gcode_xyzab_native.py) et le chemin du switch natif a faux.
 """
 from __future__ import annotations
 
@@ -290,12 +295,16 @@ def export(toolpath: dict, machine, params, path: Optional[str] = None):
             half = np.where(skin, params.skin_thickness, params.layer_height) * 0.5
             pos = pos + head_directions(ang, axes) * half[:, None]
         plan = _plan(pos, ang, ext, skin, axes, params)
-        count = _pieces(plan, axes, L, params.max_tip_deviation)
-        rows = _lines(plan, count, axes, L, params)
-        comment = np.where(rows["last"], plan["comment"][rows["move"]], 0)
-        moves = _text(rows, comment, params.decimals)
-        out += _assemble(moves, rows, plan, types, params)
-        _report(rep, rows, plan, count, pos, ext, params)
+        if _native_body_available():
+            out += _native_body(plan, types, axes, L, params, rep)
+        else:
+            count = _pieces(plan, axes, L, params.max_tip_deviation)
+            rows = _lines(plan, count, axes, L, params)
+            comment = np.where(rows["last"], plan["comment"][rows["move"]], 0)
+            moves = _text(rows, comment, params.decimals)
+            out += _assemble(moves, rows, plan, types, params)
+            _report_rows(rep, rows, count)
+        _report(rep, plan, pos, ext, params)
     out += ["M104 S0", "M84"]
     rep.lines = len(out)
     if params.strict and rep.tip_below_plate:
@@ -307,20 +316,71 @@ def export(toolpath: dict, machine, params, path: Optional[str] = None):
     return out, rep
 
 
-def _report(rep, rows: dict, plan: dict, count: np.ndarray, pos: np.ndarray, ext: np.ndarray, params) -> None:
+def _report_rows(rep, rows: dict, count: np.ndarray) -> None:
     rep.moves = int(len(rows["move"]))
     rep.subdivided_moves = int((count > 1).sum())
-    rep.retractions = int(plan["post"].sum())
-    rep.travels = int((ext[1:] <= 0).sum() + 1)
-    rep.filament_mm = float(plan["e"].sum())
     rep.tip_z_min = float(rows["tip_z"].min())
     rep.tip_below_plate = int((rows["tip_z"] < 0.0).sum())
     fw = rows["fw"]
     rep.fw_x_range = (float(fw[:, 0].min()), float(fw[:, 0].max()))
     rep.fw_y_range = (float(fw[:, 1].min()), float(fw[:, 1].max()))
     rep.fw_z_range = (float(fw[:, 2].min()), float(fw[:, 2].max()))
+
+
+def _report(rep, plan: dict, pos: np.ndarray, ext: np.ndarray, params) -> None:
+    rep.retractions = int(plan["post"].sum())
+    rep.travels = int((ext[1:] <= 0).sum() + 1)
+    rep.filament_mm = float(plan["e"].sum())
     if len(pos) > 1:
         seg = np.linalg.norm(np.diff(pos, axis=0), axis=1)
         pr = ext[1:] > 0
         rep.print_time_nominal_s = float(seg[pr].sum() / params.print_speed + seg[~pr].sum() / params.travel_speed)
         rep.print_time_s = rep.print_time_nominal_s
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# 3. Noyau C++ (cpp/src/core/gcode_xyzab.cpp) : decoupage, lignes et texte en parallele sur les coeurs
+# --------------------------------------------------------------------------------------------------------------------
+
+def _native_body_available() -> bool:
+    from core import _cpp
+    return _cpp.enabled() and hasattr(_cpp.module(), "gcode_xyzab_body")
+
+
+def _labels(plan: dict, types) -> tuple[np.ndarray, list[str]]:
+    """Etiquette `;TYPE:` de chaque mouvement (-1 : aucune) : premier mouvement d'impression de chaque changement de
+    type, comme `_assemble`."""
+    label = np.full(len(plan["tip"]), -1, dtype=np.int32)
+    printing = np.flatnonzero(plan["printing"])
+    if types is None or not len(printing):
+        return label, []
+    t = np.asarray(types)[plan["owner"][printing]].astype(np.int64)
+    change = np.r_[True, t[1:] != t[:-1]]
+    codes = np.unique(t[change])
+    label[printing[change]] = np.searchsorted(codes, t[change]).astype(np.int32)
+    return label, [f";TYPE:{line_types.LABELS.get(int(c), 'CUSTOM')}" for c in codes]
+
+
+def _native_body(plan: dict, types, axes, L: float, params, rep) -> list[str]:
+    from core import _cpp, runtime
+    label, labels = _labels(plan, types)
+    k = np.array([np.asarray(ax.axis, dtype=float) for ax in axes[:2]])
+    k = np.array([v / np.linalg.norm(v) for v in k])          # meme normalisation que head_directions
+    native_plan = {"tip": plan["tip"], "ang": plan["ang"], "e": plan["e"], "speed": plan["speed"],
+                   "pre": plan["pre"].astype(np.uint8), "post": plan["post"].astype(np.uint8),
+                   "printing": plan["printing"].astype(np.uint8), "comment": plan["comment"].astype(np.int32),
+                   "label": label}
+    workers = runtime.state().options.gcode_workers
+    limit = params.max_tip_deviation
+    opts = {"pivot_to_tip": float(L), "max_tip_deviation": -1.0 if limit is None else float(limit),
+            "retract_length": float(params.retract_length), "retract_speed": float(params.retract_speed),
+            "rotation_feed": float(params.rotation_feed), "max_feed": float(params.max_feed),
+            "decimals": int(params.decimals), "threads": int(workers or 0), "labels": labels}
+    text, st = _cpp.module().gcode_xyzab_body(native_plan, k, opts)
+    rep.moves = int(st["rows"])
+    rep.subdivided_moves = int(st["subdivided"])
+    rep.tip_z_min = float(st["tip_z_min"])
+    rep.tip_below_plate = int(st["tip_below_plate"])
+    lo, hi = st["fw_min"], st["fw_max"]
+    rep.fw_x_range, rep.fw_y_range, rep.fw_z_range = ((float(lo[i]), float(hi[i])) for i in range(3))
+    return text.split("\n") if text else []

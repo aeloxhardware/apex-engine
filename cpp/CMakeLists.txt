@@ -34,6 +34,7 @@ pybind11_add_module(apex_core
   src/core/geometry2d.cpp
   src/core/past_material.cpp
   src/core/gcode_export.cpp
+  src/core/gcode_xyzab.cpp
   src/core/toolpath2d.cpp
   src/core/step6_layer.cpp
   src/core/overhang.cpp
@@ -46,6 +47,7 @@ pybind11_add_module(apex_core
   third_party/clipper2/src/clipper.rectclip.cpp
   bindings/module.cpp
   bindings/tetranet_binding.cpp
+  bindings/gcode_xyzab_binding.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../tetranet/src/tetranet.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../tetranet/src/surface.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../tetranet/src/stuffing.cpp

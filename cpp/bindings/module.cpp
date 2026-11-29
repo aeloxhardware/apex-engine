@@ -50,6 +50,7 @@
 namespace py = pybind11;
 
 void bind_tetranet(py::module_& m);   // cpp/bindings/tetranet_binding.cpp
+void bind_gcode_xyzab(py::module_& m);   // cpp/bindings/gcode_xyzab_binding.cpp
 
 namespace {
 
@@ -1823,6 +1824,7 @@ PYBIND11_MODULE(apex_core, m) {
 
 
     bind_tetranet(m);   // cpp/bindings/tetranet_binding.cpp
+    bind_gcode_xyzab(m);   // cpp/bindings/gcode_xyzab_binding.cpp
 
     py::class_<apex::SkinCheckIndex>(m, "SkinCheckIndex",
                                      "Controle de collision du lissage Bird (grille incrementale).")

@@ -4,6 +4,11 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Sans changement (2026-11-28, alpha-0.2.3.1.11.0.9.221) : le numero du contrat NE CHANGE PAS (reste 14)
+G-code XYZAB ecrit par le noyau C++ quand `runtime.native` est vrai : fichier identique a l'octet (Benchy). Seul le sens de
+`runtime.gcode_workers` s'etend : nombre de fils du noyau (null = tous les coeurs), comme avant le nombre de processus
+du chemin Python. Rien a faire cote interface.
+
 ## Ajout compatible (2026-11-28, alpha-0.2.3.1.11.0.0.221) : le numero du contrat NE CHANGE PAS (reste 14)
 Machine XYZAB (limite #97) : le G-code de l'Aetheris-4, machine par defaut, est inchange (mesure : l_shape, death, Benchy
 identiques).
