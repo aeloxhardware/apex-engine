@@ -22,6 +22,74 @@ void segment_points(const double* a, const double* b, double step, F&& emit) {
     }
 }
 
+// Positionnement de la tete (Rodrigues, rotations en ordre inverse de la liste) d'UN point : la MEME arithmetique,
+// terme a terme, que la boucle de check_zone ; le resultat d'un point ne depend que de lui-meme, donc l'appliquer
+// point par point (et seulement aux points utiles) donne les memes bits que de le faire pour toute la tete.
+inline void rotate_vertex(double* v, const double* axes, std::int64_t n_axes, const double* cosv, const double* sinv) {
+    for (std::int64_t ax = n_axes - 1; ax >= 0; --ax) {
+        const double kx = axes[ax * 3], ky = axes[ax * 3 + 1], kz = axes[ax * 3 + 2];
+        const double c = cosv[ax], sn = sinv[ax];
+        const double dot = v[0] * kx + v[1] * ky + v[2] * kz;
+        const double cx = ky * v[2] - kz * v[1];
+        const double cy = kz * v[0] - kx * v[2];
+        const double cz = kx * v[1] - ky * v[0];
+        const double nx = v[0] * c + cx * sn + kx * dot * (1.0 - c);
+        const double ny = v[1] * c + cy * sn + ky * dot * (1.0 - c);
+        const double nz = v[2] * c + cz * sn + kz * dot * (1.0 - c);
+        v[0] = nx;
+        v[1] = ny;
+        v[2] = nz;
+    }
+}
+
+// Points de la tete regroupes par cellule cubique de cote `side`, chacun avec son centre (centroide) et son rayon
+// (distance maximale d'un membre au centre). Une rotation conserve les distances : une fois la tete placee, tous les
+// membres restent dans la boule (centre place, rayon).
+struct HeadClusters {
+    std::vector<double> center;            // K * 3
+    std::vector<double> radius;            // K
+    std::vector<std::int64_t> begin;       // K + 1 : bornes dans `member`
+    std::vector<std::int64_t> member;      // indices des points de la tete, groupe par groupe
+};
+
+HeadClusters cluster_head(const double* head, std::int64_t n_head, double side) {
+    std::unordered_map<std::int64_t, std::size_t> slot;
+    std::vector<std::vector<std::int64_t>> groups;
+    const std::int64_t off = std::int64_t(1) << 20;
+    for (std::int64_t h = 0; h < n_head; ++h) {
+        const auto ci = static_cast<std::int64_t>(std::floor(head[h * 3] / side));
+        const auto cj = static_cast<std::int64_t>(std::floor(head[h * 3 + 1] / side));
+        const auto ck = static_cast<std::int64_t>(std::floor(head[h * 3 + 2] / side));
+        const std::int64_t key = ((ci + off) << 42) | ((cj + off) << 21) | (ck + off);
+        const auto [it, fresh] = slot.try_emplace(key, groups.size());
+        if (fresh) groups.emplace_back();
+        groups[it->second].push_back(h);
+    }
+    HeadClusters out;
+    out.begin.push_back(0);
+    for (const auto& g : groups) {
+        double cx = 0.0, cy = 0.0, cz = 0.0;
+        for (const std::int64_t h : g) { cx += head[h * 3]; cy += head[h * 3 + 1]; cz += head[h * 3 + 2]; }
+        const double n = static_cast<double>(g.size());
+        cx /= n; cy /= n; cz /= n;
+        double r2 = 0.0;
+        for (const std::int64_t h : g) {
+            const double dx = head[h * 3] - cx, dy = head[h * 3 + 1] - cy, dz = head[h * 3 + 2] - cz;
+            r2 = std::max(r2, dx * dx + dy * dy + dz * dz);
+            out.member.push_back(h);
+        }
+        out.center.insert(out.center.end(), {cx, cy, cz});
+        out.radius.push_back(std::sqrt(r2));
+        out.begin.push_back(static_cast<std::int64_t>(out.member.size()));
+    }
+    return out;
+}
+
+// Marge de securite (mm) des eliminations : tres au-dessus des erreurs d'arrondi (~1e-12 a l'echelle de la piece), tres
+// en dessous de tout ecart qui compterait. Une elimination n'a lieu que si TOUS les membres sont hors de portee de
+// plus que cette marge ; au moindre doute le groupe est teste point par point, comme avant.
+constexpr double kCullGuard = 1e-6;
+
 }  // namespace
 
 SkinCheckIndex::SkinCheckIndex(double cell) : cell_(cell) {}
@@ -223,36 +291,58 @@ void SkinCheckIndex::check_zone_parallel(const double* head, std::int64_t n_head
         const double d = std::sqrt(best2);
         return d < bound ? d : std::numeric_limits<double>::infinity();
     };
+    // Un groupe de points de la tete n'est teste point par point que si son contact est POSSIBLE : plateau (hauteur
+    // et rayon, avec le rayon du groupe) et obstacle (une cellule non vide de la grille a portee `bound + rayon`).
+    // Sinon tous ses membres auraient rendu "pas de plateau" et "distance infinie" : on les saute, sans changer un
+    // bit du resultat. La plupart des points de la tete (le corps, loin de la piece) tombent dans ce cas.
+    const HeadClusters clusters = cluster_head(head, n_head, cell_);
+    const std::size_t n_clusters = clusters.radius.size();
+    auto obstacle_near = [&](const double* q, double reach_t, std::int64_t lim) {
+        const auto lo_i = static_cast<std::int64_t>(std::floor((q[0] - reach_t) / cell_));
+        const auto hi_i = static_cast<std::int64_t>(std::floor((q[0] + reach_t) / cell_));
+        const auto lo_j = static_cast<std::int64_t>(std::floor((q[1] - reach_t) / cell_));
+        const auto hi_j = static_cast<std::int64_t>(std::floor((q[1] + reach_t) / cell_));
+        const auto lo_k = static_cast<std::int64_t>(std::floor((q[2] - reach_t) / cell_));
+        const auto hi_k = static_cast<std::int64_t>(std::floor((q[2] + reach_t) / cell_));
+        for (std::int64_t i = lo_i; i <= hi_i; ++i)
+            for (std::int64_t j = lo_j; j <= hi_j; ++j)
+                for (std::int64_t k = lo_k; k <= hi_k; ++k) {
+                    const std::int64_t key = cell_key(i, j, k);
+                    if (perm_.grid.find(key) != perm_.grid.end()) return true;
+                    const auto zt = zone.grid.find(key);
+                    if (zt != zone.grid.end() && lim > 0 && zt->second.front() < lim) return true;   // rangs croissants
+                }
+        return false;
+    };
     auto work = [&](std::int64_t begin, std::int64_t end) {
-        std::vector<double> verts(static_cast<std::size_t>(n_head * 3));
         for (std::int64_t tt = begin; tt < end; ++tt) {
             const std::int64_t i = tested[tt];
-            for (std::int64_t h = 0; h < n_head * 3; ++h) verts[h] = head[h];
-            for (std::int64_t ax = n_axes - 1; ax >= 0; --ax) {
-                const double kx = axes[ax * 3], ky = axes[ax * 3 + 1], kz = axes[ax * 3 + 2];
-                const double c = cosv[i * n_axes + ax], sn = sinv[i * n_axes + ax];
-                for (std::int64_t h = 0; h < n_head; ++h) {
-                    double* v = &verts[h * 3];
-                    const double dot = v[0] * kx + v[1] * ky + v[2] * kz;
-                    const double cx = ky * v[2] - kz * v[1];
-                    const double cy = kz * v[0] - kx * v[2];
-                    const double cz = kx * v[1] - ky * v[0];
-                    const double nx = v[0] * c + cx * sn + kx * dot * (1.0 - c);
-                    const double ny = v[1] * c + cy * sn + ky * dot * (1.0 - c);
-                    const double nz = v[2] * c + cz * sn + kz * dot * (1.0 - c);
-                    v[0] = nx;
-                    v[1] = ny;
-                    v[2] = nz;
-                }
-            }
             const double* p = pts + i * 3;
+            const double* cos_row = cosv + i * n_axes;
+            const double* sin_row = sinv + i * n_axes;
             bool plate = false;
             double d = std::numeric_limits<double>::infinity();
-            for (std::int64_t h = 0; h < n_head; ++h) {
-                const double x = verts[h * 3] + p[0], y = verts[h * 3 + 1] + p[1], z = verts[h * 3 + 2] + p[2];
-                if (z < margin && std::sqrt(x * x + y * y) < plate_radius + margin) plate = true;
-                d = std::min(d, nearest(perm_, x, y, z, bound));
-                d = std::min(d, nearest_prefix(x, y, z, limit[tt]));
+            for (std::size_t k = 0; k < n_clusters; ++k) {
+                double q[3] = {clusters.center[k * 3], clusters.center[k * 3 + 1], clusters.center[k * 3 + 2]};
+                rotate_vertex(q, axes, n_axes, cos_row, sin_row);
+                q[0] += p[0]; q[1] += p[1]; q[2] += p[2];
+                const double r = clusters.radius[k];
+                const bool plate_possible = !plate
+                    && !(q[2] - r - kCullGuard >= margin
+                         || std::sqrt(q[0] * q[0] + q[1] * q[1]) - r - kCullGuard >= plate_radius + margin);
+                const bool near_obstacle = obstacle_near(q, bound + r + kCullGuard, limit[tt]);
+                if (!plate_possible && !near_obstacle) continue;
+                for (std::int64_t m = clusters.begin[k]; m < clusters.begin[k + 1]; ++m) {
+                    const std::int64_t h = clusters.member[static_cast<std::size_t>(m)];
+                    double v[3] = {head[h * 3], head[h * 3 + 1], head[h * 3 + 2]};
+                    rotate_vertex(v, axes, n_axes, cos_row, sin_row);
+                    const double x = v[0] + p[0], y = v[1] + p[1], z = v[2] + p[2];
+                    if (plate_possible && z < margin && std::sqrt(x * x + y * y) < plate_radius + margin) plate = true;
+                    if (near_obstacle) {
+                        d = std::min(d, nearest(perm_, x, y, z, bound));
+                        d = std::min(d, nearest_prefix(x, y, z, limit[tt]));
+                    }
+                }
             }
             plate_hit[tt] = plate ? 1 : 0;
             distance[tt] = d;

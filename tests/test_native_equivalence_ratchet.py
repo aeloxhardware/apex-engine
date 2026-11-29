@@ -15,7 +15,7 @@ from core import _cpp
 TESTS = Path(__file__).resolve().parent
 
 UNNAMED_BASELINE = {
-    "FemSparsity", "PrintedGrid", "SkinCheckIndex", "apply_per_point_normals", "assemble_gradient_rhs",
+    "FemSparsity", "PrintedGrid", "apply_per_point_normals", "assemble_gradient_rhs",
     "blend_tet_directions", "build_raw_points", "clamp_head_height_apply", "fast_penetrations_batch", "global_stats",
     "heat_method_distance", "interpolate_out_of_plane", "median_filter_free_axes", "reset_global_stats",
     "resolve_axis_angles_batch", "solve_linear_system", "stable_topological_order", "tet_face_topology", "tet_volumes",
