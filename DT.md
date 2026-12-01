@@ -83,6 +83,18 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
 - [ ] **Toit de la cabine (capture du 2026-11-29)** : la capture est sur l'Aetheris-4, où l'éventail est coupé (C imposé
   par la position) : pont à plat, attendu. Sur la XYZAB, coupe y = 0 du Benchy : le toit penche de 15 à 22° mais ne se
   referme pas en éventail depuis les deux parois comme sur le dessin. L'interface ne propose pas encore la XYZAB (R-045).
+- [x] **L'Aetheris-4 devient une machine XYZAB (décision de l'utilisateur, 2026-12-01)** : profil de l'interface
+  (`profiles/Aelox Hardware/Aetheris-4.json`) converti, `machine_profile` complet envoyé au moteur (head-ab, aucun axe
+  imposé : éventail actif), aperçu du G-code XYZAB (pointe relue depuis le pivot), apex-ui `f37ed47`. Mesuré :
+  requête de l'interface acceptée par `main.py slice` (l_shape) ; aperçu du Benchy : pointe 0,2 à 48,1 mm, inclinaison
+  ≤ 34,2°, identique au moteur.
+- [ ] Interface, suite de la conversion : plateau carré dans la vue (cercle inscrit de 110 mm aujourd'hui), modèle 3D de
+  la nouvelle tête (GLB), limites de B de l'onglet Édition pensées pour l'ancienne tête polaire.
+- [ ] Moteur : `res/machines/aetheris-4.json` décrit encore l'ancienne Aetheris-4 polaire (défaut du moteur et des 25
+  fichiers de tests) ; l'interface envoie son propre profil XYZAB. À renommer quand l'ancienne machine sera retirée.
+- [ ] **Element Aeolis écrit un G-code cartésien (pointe en X Y Z, sans A ni B)** : sur la XYZAB, dont le G-code commande
+  le pivot, la pointe serait 40 mm plus haut si le firmware n'a pas de décalage d'outil. À trancher avant d'imprimer
+  un fichier Aeolis sur la nouvelle machine.
 - [ ] Observé : le nombre de points de trajectoire diffère entre natif et Python (l_shape, Aetheris-4 : 18 197 contre
   22 380), dans l'arbre de travail qui contient les changements non commités d'une autre session.
 
