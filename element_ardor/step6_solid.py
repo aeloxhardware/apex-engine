@@ -38,6 +38,7 @@ import shapely.affinity
 from shapely.geometry import LineString, Polygon
 
 from core import line_types
+from core import progress as _progress
 from core.mesh_types import Layer
 from element_ardor.step6_geometry import (
     _classify_contours,
@@ -99,7 +100,8 @@ def _apply_solid(layers: list[Layer], params: Step6Params, isovalue_rank: dict) 
         if p is not None:
             by_rank.setdefault(p.rank, []).append(p)
     out = []
-    for layer, piece in zip(layers, pieces):
+    for done, (layer, piece) in enumerate(zip(layers, pieces)):
+        _progress.report(done, len(layers))              # R-017 : couches deja traitees (zones pleines)
         if piece is None or not layer.toolpath_2d:
             out.append(layer)
             continue

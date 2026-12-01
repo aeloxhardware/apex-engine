@@ -22,6 +22,7 @@ seul connait le contact avec le plateau). Sortie : ScalarField.
 from __future__ import annotations
 
 import dataclasses
+import sys
 from dataclasses import dataclass
 from typing import Optional
 
@@ -31,6 +32,7 @@ import scipy.sparse.linalg as spla
 
 from core import _cpp
 from core import progress as _progress
+from element_ardor.tet_validation import check_tetrahedra, volume_budget
 from element_ardor.step4_planar import FieldInputs, PlanarParams, blend as _planar_blend
 from core.mesh_types import (
     MeshData,
@@ -39,10 +41,13 @@ from core.mesh_types import (
     ScalarField,
     TetMesh,
 )
+from core.errors import ApexError
 
 
-class FieldSolverError(Exception):
+class FieldSolverError(ApexError):
     """Levee si le systeme assemble n'est pas exploitable ou si le solveur ne converge pas."""
+
+    code = "FEL.Z.0.0"
 
 
 @dataclass
@@ -292,7 +297,8 @@ def _assemble_divergence_rhs(
     return rhs
 
 
-def _heat_distance_native(tet_mesh, shape_gradients, volumes, source_nodes, params: FieldSolverParams):
+def _heat_distance_native(tet_mesh, shape_gradients, volumes, source_nodes, params: FieldSolverParams,
+                          on_progress=None):
     """Chemin natif (tolerance, pas le bit : LDLT/CG d'Eigen contre SuperLU/CG de scipy). Retourne None
     quand le natif est indisponible ou non convergent : on retombe sur Python, qui leve l'erreur habituelle."""
     if not (_cpp.enabled() and not params.use_ilu_preconditioner and hasattr(_cpp.module(), "heat_method_distance")):
@@ -312,18 +318,46 @@ def _heat_distance_native(tet_mesh, shape_gradients, volumes, source_nodes, para
         int(params.direct_solve_node_threshold),
         np.asarray(params.radial_tilt_origin, dtype=float) if project else None,
         up,
+        *_native_progress_args(_cpp.module().heat_method_distance, on_progress),
     )
 
 
-def _solve_with_retry(A, b, params: FieldSolverParams) -> np.ndarray:
+def _native_progress_args(function, on_progress) -> tuple:
+    """`(on_progress,)` si le binaire natif sait rapporter sa progression (parametre `progress`), sinon `()` : un
+    ancien `apex_core` non recompile continue de marcher, simplement sans barre fine."""
+    return (on_progress,) if on_progress is not None and "progress" in (function.__doc__ or "") else ()
+
+
+def _solve_with_retry(A, b, params: FieldSolverParams, on_progress=None) -> np.ndarray:
     """Le systeme de diffusion (temps t = 100 h^2) est mal conditionne sur un grand modele (fig.stl, 165 mm,
     309 000 noeuds : 2 000 iterations de CG ne suffisent pas). Repli UNIQUE avec 10x plus d'iterations, jamais
     en premiere intention : le chemin habituel reste inchange."""
     try:
-        return _solve_linear_system(A, b, params)
+        return _solve_linear_system(A, b, params, on_progress=on_progress)
     except FieldSolverError:
         more = dataclasses.replace(params, max_solver_iterations=max(20000, 10 * params.max_solver_iterations))
-        return _solve_linear_system(A, b, more)
+        return _solve_linear_system(A, b, more, on_progress=on_progress)
+
+
+def _span(on_progress, lo: float, hi: float):
+    """Rappel `f -> on_progress(lo + (hi - lo) * f)` (une resolution qui occupe [lo, hi] de l'ensemble), ou None."""
+    return None if on_progress is None else (lambda f: on_progress(lo + (hi - lo) * f))
+
+
+def _flow_directions(tet_mesh, shape_gradients, u, params: FieldSolverParams) -> np.ndarray:
+    """Flux normalise `X = -grad(u)/||grad(u)||` par tetraedre, projete au besoin sur le demi-plan atteignable."""
+    gradients = _compute_per_tet_gradient(tet_mesh, shape_gradients, u)
+    norms = np.linalg.norm(gradients, axis=1)
+    flow = np.zeros_like(gradients)
+    usable = norms > 1e-12
+    flow[usable] = -gradients[usable] / norms[usable][:, None]
+    if params.heat_project_reachable and params.radial_tilt_origin is not None:
+        projected, _changed = _project_to_reachable_radial_tilt(
+            tet_mesh, flow, params.radial_tilt_origin,
+            params.up_vector if params.up_vector is not None else np.array([0.0, 0.0, 1.0]),
+        )
+        flow[usable] = projected[usable]
+    return flow
 
 
 def _heat_method_distance(
@@ -332,6 +366,7 @@ def _heat_method_distance(
     volumes: np.ndarray,
     source_nodes: np.ndarray,
     params: FieldSolverParams,
+    on_progress=None,
 ) -> np.ndarray:
     """
     Distance geodesique LISSE au plateau, par la methode de la chaleur (Crane, Weischedel, Wardetzky).
@@ -347,17 +382,23 @@ def _heat_method_distance(
     `t` est derive de la taille caracteristique du maillage (carre de la longueur d'arete mediane), jamais une
     constante absolue. Retourne un tableau par NOEUD. Les deux systemes sont singuliers du seul champ constant,
     ce que la source pour le premier et le recalage final pour le second suffisent a lever.
+
+    `on_progress(f)` (optionnel, R-017) : avancement REEL de l'ensemble, f dans [0, 1], croissant : assemblage 0-5 %,
+    diffusion 5-45 %, flux 45-50 %, Poisson 50-100 % ; dans chaque resolution iterative, la part de decroissance du
+    residu deja obtenue. Meme repartition que le noyau natif.
     """
     node_count = tet_mesh.node_count
     if len(source_nodes) == 0:
         return np.full(node_count, np.inf)
 
-    native = _heat_distance_native(tet_mesh, shape_gradients, volumes, source_nodes, params)
+    native = _heat_distance_native(tet_mesh, shape_gradients, volumes, source_nodes, params, on_progress)
     if native is not None:
         return native
 
     L = _assemble_stiffness_matrix(tet_mesh, shape_gradients, volumes)
     M = _assemble_lumped_mass_matrix(tet_mesh, volumes)
+    if on_progress is not None:
+        on_progress(0.05)
 
     # Temps de diffusion, homogene a une longueur au carre.
     edges = tet_mesh.tet_vertices[tet_mesh.tetrahedra[:, [0, 1]]]
@@ -366,22 +407,14 @@ def _heat_method_distance(
 
     source = np.zeros(node_count)
     source[source_nodes] = 1.0
-    u = _solve_with_retry((M + t * L).tocsr(), source, params)
+    u = _solve_with_retry((M + t * L).tocsr(), source, params, _span(on_progress, 0.05, 0.45))
+    if on_progress is not None:
+        on_progress(0.45)
 
-    gradients = _compute_per_tet_gradient(tet_mesh, shape_gradients, u)
-    norms = np.linalg.norm(gradients, axis=1)
-    flow = np.zeros_like(gradients)
-    usable = norms > 1e-12
-    flow[usable] = -gradients[usable] / norms[usable][:, None]
-
-    if params.heat_project_reachable and params.radial_tilt_origin is not None:
-        projected, _changed = _project_to_reachable_radial_tilt(
-            tet_mesh, flow, params.radial_tilt_origin,
-            params.up_vector if params.up_vector is not None else np.array([0.0, 0.0, 1.0]),
-        )
-        flow[usable] = projected[usable]
-
+    flow = _flow_directions(tet_mesh, shape_gradients, u, params)
     rhs = _assemble_divergence_rhs(tet_mesh, shape_gradients, volumes, flow)
+    if on_progress is not None:
+        on_progress(0.5)
 
     # Le Laplacien pur est singulier (noyau = constantes). On ancre les noeuds source a 0 par penalite forte
     # plutot que d'eliminer des lignes (meme mecanisme que l'ancrage plateau ; le systeme reste SPD).
@@ -390,11 +423,13 @@ def _heat_method_distance(
                  params.platform_anchor_weight, 0.0),
         format="csr",
     )
-    phi = _solve_with_retry((L + anchor).tocsr(), rhs, params)
+    phi = _solve_with_retry((L + anchor).tocsr(), rhs, params, _span(on_progress, 0.5, 1.0))
 
     # Une distance est positive et nulle a la source ; le signe de la solution de Poisson n'est pas garanti.
     if phi[source_nodes].mean() > phi.mean():
         phi = -phi
+    if on_progress is not None:
+        on_progress(1.0)
     return phi - phi[source_nodes].min()
 
 
@@ -457,7 +492,8 @@ def _identify_platform_nodes(
             "RegionDependencyGraph.platform_contact_faces est absent : "
             "impossible d'ancrer le champ au plateau. Utilisez la sortie de "
             "element_ardor/step3_segmentation.run(), ou desactivez explicitement "
-            "l'ancrage via FieldSolverParams(enable_platform_anchor=False)."
+            "l'ancrage via FieldSolverParams(enable_platform_anchor=False).",
+            code="FEL.A.2.1",
         )
 
     platform_level = _compute_platform_level(mesh_data, region_dependency_graph)
@@ -475,6 +511,7 @@ def _solve_linear_system(
     b: np.ndarray,
     params: FieldSolverParams,
     initial_guess: Optional[np.ndarray] = None,
+    on_progress=None,
 ) -> np.ndarray:
     """
     Resout A.phi = b. Le systeme est symetrique defini positif par
@@ -488,13 +525,13 @@ def _solve_linear_system(
         try:
             return spla.spsolve(A.tocsc(), b)
         except Exception as exc:
-            raise FieldSolverError(f"Le solveur direct (spsolve) a echoue: {exc}") from exc
+            raise FieldSolverError(f"Le solveur direct (spsolve) a echoue: {exc}", code="FEL.S.1.1") from exc
 
     if params.use_ilu_preconditioner:
         try:
             ilu = spla.spilu(A.tocsc())
         except Exception as exc:
-            raise FieldSolverError(f"La factorisation ILU a echoue: {exc}") from exc
+            raise FieldSolverError(f"La factorisation ILU a echoue: {exc}", code="FEL.S.3.1") from exc
         preconditioner = spla.LinearOperator(A.shape, ilu.solve)
     else:
         diagonal = A.diagonal().copy()
@@ -508,6 +545,7 @@ def _solve_linear_system(
         rtol=params.convergence_tolerance,
         maxiter=params.max_solver_iterations,
         M=preconditioner,
+        callback=_cg_progress(A, b, params.convergence_tolerance, on_progress),
     )
 
     if info > 0:
@@ -515,12 +553,39 @@ def _solve_linear_system(
             f"Le solveur iteratif (cg) n'a pas converge apres "
             f"{params.max_solver_iterations} iterations (info={info}). Augmentez "
             f"max_solver_iterations ou convergence_tolerance, ou activez "
-            f"use_ilu_preconditioner."
+            f"use_ilu_preconditioner.",
+            code="FEL.S.2.2",
         )
     if info < 0:
-        raise FieldSolverError(f"Le solveur iteratif (cg) a recu une entree illegale (info={info}).")
+        raise FieldSolverError(f"Le solveur iteratif (cg) a recu une entree illegale (info={info}).", code="FEL.S.2.1")
 
     return values
+
+
+def _cg_progress(A, b: np.ndarray, tolerance: float, on_progress, every: int = 10):
+    """Rappel de `scipy.sparse.linalg.cg` : tous les `every` pas, part de la decroissance logarithmique du residu
+    deja obtenue, log(r0/r) / log(r0/seuil), dans [0, 1] et croissante (meme definition que le noyau natif). Un produit
+    matrice-vecteur par rapport, donc ~10 % de surcout ; None (aucun rappel) si personne n'ecoute."""
+    if on_progress is None:
+        return None
+    state = {"k": 0, "r0": None, "last": 0.0}
+    threshold = tolerance * float(np.linalg.norm(b))
+
+    def callback(xk: np.ndarray) -> None:
+        state["k"] += 1
+        if state["k"] % every:
+            return
+        r = float(np.linalg.norm(b - A @ xk))
+        if state["r0"] is None:
+            state["r0"] = max(r, threshold * (1.0 + 1e-12))
+            return
+        span = np.log(state["r0"] / threshold)
+        fraction = min(1.0, max(0.0, float(np.log(state["r0"] / max(r, 1e-300)) / span))) if span > 0 else 0.0
+        if fraction - state["last"] >= 0.005:
+            state["last"] = fraction
+            on_progress(fraction)
+
+    return callback
 
 
 def _project_to_reachable_radial_tilt(
@@ -553,6 +618,18 @@ def _project_to_reachable_radial_tilt(
     return result, changed
 
 
+def _warn_volume_budget(tet_mesh: TetMesh, mesh_data: MeshData, tolerance: float = 0.02) -> None:
+    """Avertit (sans arreter) si le volume des tetraedres s'ecarte du volume de la surface de plus de `tolerance` :
+    recouvrement ou trou que les detecteurs exacts n'auraient pas vu. Ecart mesure sur les 4 modeles : 0,4 % au plus."""
+    if not mesh_data.is_watertight:
+        return
+    tet_volume, surface_volume = volume_budget(tet_mesh.tet_vertices, tet_mesh.tetrahedra,
+                                               mesh_data.vertices, mesh_data.faces)
+    if surface_volume > 0 and abs(tet_volume / surface_volume - 1.0) > tolerance:
+        print(f"[step4] Avertissement : volume des tetraedres {tet_volume:.1f} mm3 contre {surface_volume:.1f} mm3 "
+              f"pour la surface ({100 * (tet_volume / surface_volume - 1):+.1f} %)", file=sys.stderr)
+
+
 def run(
     tet_mesh: TetMesh,
     mesh_data: MeshData,
@@ -569,17 +646,28 @@ def run(
     Raises:
         FieldSolverError: si le contact avec le plateau est inconnu ou si le
             solveur ne converge pas.
+        ApexError: `TET.Q.3.1`, `TET.S.2.1`, `TET.Q.1.5`, `TET.Q.1.3`, `TET.Q.4.1` ou `TET.Q.4.2` si le maillage
+            porte une valeur impossible, se replie ou se recouvre (champ multivalue, voir `tet_validation`).
     """
+    with _progress.phase(0.0, 0.3):          # R-017 : la verification du maillage est ~un tiers du temps (mesure, death)
+        diagnosis = check_tetrahedra(tet_mesh.tet_vertices, tet_mesh.tetrahedra)   # NaN, indices, volumes absurdes : fatal
+    _warn_volume_budget(tet_mesh, mesh_data)
+    if diagnosis.degenerate:
+        print(f"[step4] Avertissement : {diagnosis.summary()} (ignores par l'assemblage)", file=sys.stderr)
     shape_gradients, volumes = _compute_shape_gradients(tet_mesh)
+    _progress.milestone(0.33)                # gradients de forme
     platform_nodes = _identify_platform_nodes(tet_mesh, mesh_data, region_dependency_graph)
-    _progress.milestone(0.1)                 # R-017 : gradients de forme et nœuds du plateau
-    values = _heat_method_distance(tet_mesh, shape_gradients, volumes, platform_nodes, params)
+    _progress.milestone(0.35)                # R-017 : nœuds du plateau
+    heat_end = 0.7 if params.planar is not None else 0.95    # la chaleur occupe [0,35 ; heat_end] de la barre
+    values = _heat_method_distance(tet_mesh, shape_gradients, volumes, platform_nodes, params,
+                                   on_progress=_span(_progress.milestone, 0.35, heat_end))
     printing, levels = None, None
     if params.planar is not None:
         inputs = FieldInputs(tet_mesh, mesh_data, shape_gradients, volumes, platform_nodes,
                              region_dependency_graph.platform_contact_faces)
-        values, printing, levels = _planar_blend(inputs, values, params.planar, params)
-    _progress.milestone(0.9)                 # diffusion, flux et integration resolus
+        values, printing, levels = _planar_blend(inputs, values, params.planar, params,
+                                         on_progress=_span(_progress.milestone, heat_end, 0.95))
+    _progress.milestone(0.95)                # champ resolu ; reste le gradient par tetraedre
     return ScalarField(
         values=values,
         gradient=_compute_per_tet_gradient(tet_mesh, shape_gradients, values),

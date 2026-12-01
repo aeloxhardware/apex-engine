@@ -24,6 +24,7 @@ import numpy as np
 import trimesh
 
 from core import _cpp
+from core import progress as _progress
 from core.mesh_types import Layer, MeshData
 
 
@@ -53,11 +54,15 @@ class SkinProjectionReport:
     rounds_used: int = 0
 
 
+_PROGRESS_CHUNK = 20_000   # points par requete au plus : la barre avance a chaque lot
+
+
 class _Surface:
     """Point le plus proche sur la surface d'origine : natif si actif, trimesh sinon. Peut aussi rendre le triangle."""
 
     def __init__(self, vertices: np.ndarray, faces: np.ndarray, face_normals: np.ndarray, batch: int):
         self.batch = batch
+        self.report_progress = False   # vrai seulement dans `run` : les autres appelants ont leur propre barre
         self.vertices = np.asarray(vertices, dtype=np.float64)
         self.faces = np.asarray(faces, dtype=np.int64)
         self.face_normals = np.asarray(face_normals, dtype=np.float64)
@@ -84,8 +89,11 @@ class _Surface:
         """(points les plus proches, distances, triangles ou None), par lots."""
         out_points, out_dist, out_faces = [], [], []
         use_native = self._native is not None and (self._native_faces or not want_faces)
-        for start in range(0, len(points), self.batch):
-            chunk = np.ascontiguousarray(points[start:start + self.batch], dtype=np.float64)
+        step = max(1, min(self.batch, _PROGRESS_CHUNK))      # requetes independantes par point : meme resultat
+        for start in range(0, len(points), step):
+            if self.report_progress:                         # R-017 : points deja projetes (etape 5c seulement)
+                _progress.report(start, len(points))
+            chunk = np.ascontiguousarray(points[start:start + step], dtype=np.float64)
             if use_native:
                 result = self._native.query(chunk, 1, 0, True) if want_faces else self._native.query(chunk)
                 dist, closest = result[0], result[1]
@@ -118,8 +126,10 @@ def _crease_points(surface: _Surface, a: np.ndarray, b: np.ndarray, mid: np.ndar
     ok = np.zeros(count, dtype=bool)
     if count == 0:
         return points, ok
-    fa = surface.closest(a, want_faces=True)[2]
-    fb = surface.closest(b, want_faces=True)[2]
+    with _progress.phase(0.5, 0.65):
+        fa = surface.closest(a, want_faces=True)[2]
+    with _progress.phase(0.65, 0.8):
+        fb = surface.closest(b, want_faces=True)[2]
     na, nb = surface.face_normals[fa], surface.face_normals[fb]
     direction = np.cross(na, nb)
     sq = np.einsum("ij,ij->i", direction, direction)
@@ -137,7 +147,8 @@ def _crease_points(surface: _Surface, a: np.ndarray, b: np.ndarray, mid: np.ndar
         cut = np.abs(along) > 0.2
         s_cut = np.einsum("ij,ij->i", mid - base, layer_normals) / np.where(cut, along, 1.0)
         candidate = np.where(cut[:, None], base + unit * s_cut[:, None], candidate)
-    _c, dist, _f = surface.closest(candidate)
+    with _progress.phase(0.8, 1.0):
+        _c, dist, _f = surface.closest(candidate)
     near = np.linalg.norm(candidate - mid, axis=1) <= params.max_shift
     not_endpoint = (np.linalg.norm(candidate - a, axis=1) > 1e-6) & (np.linalg.norm(candidate - b, axis=1) > 1e-6)
     ok = creased & (dist <= params.crease_tolerance) & near & not_endpoint
@@ -213,7 +224,8 @@ def _refine_once(points: np.ndarray, starts: np.ndarray, closed: np.ndarray, sur
     has_segment = ~is_last | closed[owner]
     seg = index[has_segment]
     mid = 0.5 * (points[seg] + points[nxt[seg]])
-    closest, dist, faces = surface.closest(mid, want_faces=normals_of is not None)
+    with _progress.phase(0.0, 0.5):
+        closest, dist, faces = surface.closest(mid, want_faces=normals_of is not None)
     g = normals_of(seg) if normals_of is not None else None
     gap = dist
     if g is not None:
@@ -227,6 +239,7 @@ def _refine_once(points: np.ndarray, starts: np.ndarray, closed: np.ndarray, sur
     # un segment qui relie deux faces d'orientations differentes coupe une arete : on y place le point d'arete
     crease, ok = _crease_points(surface, points[where], points[nxt[where]], mid[insert], params,
                                 g[insert] if g is not None else None)
+    _progress.milestone(1.0)
     inserted = np.where(ok[:, None], crease, inserted)
     new_points = np.insert(points, where + 1, inserted, axis=0)
     added_before = np.zeros(n + 1, dtype=np.int64)
@@ -256,14 +269,19 @@ def run(layers: list[Layer], mesh_data: MeshData, params: SkinProjectionParams
         return layers, report
     closed = np.array([o[2] for o in owners], dtype=bool)
     surface = _Surface(mesh_data.vertices, mesh_data.faces, mesh_data.face_normals, params.batch)
+    surface.report_progress = True
     normals = _layer_normals(layers, owners, starts, len(points)) if params.in_layer else None
-    points = _project_vertices(points, surface, params, report, normals)
+    _progress.milestone(0.02)                                # R-017 : contours aplatis, surface prete
+    with _progress.phase(0.02, 0.4):
+        points = _project_vertices(points, surface, params, report, normals)
     for round_index in range(params.max_rounds):
         normals_of = None
         if params.in_layer:
             point_normals = _layer_normals(layers, owners, starts, len(points))
             normals_of = point_normals.__getitem__
-        points, starts, inserted = _refine_once(points, starts, closed, surface, params, normals_of)
+        share = 0.6 / params.max_rounds                      # chaque tour occupe sa part de [0,4 ; 1]
+        with _progress.phase(0.4 + share * round_index, 0.4 + share * (round_index + 1)):
+            points, starts, inserted = _refine_once(points, starts, closed, surface, params, normals_of)
         if inserted == 0:
             break
         report.rounds_used = round_index + 1

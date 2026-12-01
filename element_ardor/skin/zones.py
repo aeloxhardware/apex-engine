@@ -25,7 +25,9 @@ from scipy.spatial import cKDTree
 
 from core.mesh_types import MachineProfile, ScalarField, TetMesh
 from element_ardor.skin import access
-from element_ardor.step8_machine_toolpath import Step8Params, _RawPoint, _resolve_all_axis_angles_coupled
+from element_ardor.step8_machine_toolpath import (
+    Step8Params, _RawPoint, _resolve_all_axis_angles, _resolve_all_axis_angles_coupled,
+)
 from element_ardor.step9_collision_sim import CollisionSimParams, _filter_nozzle_contact_zone, _surface_sample_points
 
 NOZZLE_WIDTH = 0.4
@@ -185,6 +187,13 @@ def _stair_faces(tet_mesh: TetMesh, scalar_field: ScalarField, centers, normals,
     return (angle >= params.stair_min_deg) & (angle <= params.stair_max_deg)
 
 
+def _resolve(raw, axes, ref, machine: MachineProfile, step8: Step8Params):
+    """Angles de tete et erreurs : axe impose par la position (machine R C Z B) ou axes tous libres (XYZAB, liste vide)."""
+    if machine.position_coupled_axes:
+        return _resolve_all_axis_angles_coupled(raw, axes, ref, machine, step8)
+    return _resolve_all_axis_angles(raw, axes, ref, machine.platform_origin, step8)
+
+
 def tool_directions(normals: np.ndarray, contact_deg: Optional[float]) -> np.ndarray:
     """Axe de la tete (pointe -> pivot) pour deposer une passe de lissage sur des faces de normales `normals` : la
     verticale tant que la face penche de moins de `contact_deg`, sinon la verticale penchee vers la normale de
@@ -215,11 +224,11 @@ def _head_angles(machine: MachineProfile, centers, normals, tri, contact_deg: Op
         return np.zeros((0, len(axes))), np.zeros(0)
     raw = [_RawPoint(position=c, desired_direction=n, layer_id=0, segment_index=0, color_id=None,
                      feedrate=1.0, extrusion=0.0, is_travel=False) for c, n in zip(centers, normals)]
-    a, err = _resolve_all_axis_angles_coupled(raw, axes, ref, machine, step8)
+    a, err = _resolve(raw, axes, ref, machine, step8)
     corners = tri.reshape(-1, 3)
     raw_c = [_RawPoint(position=q, desired_direction=normals[j // 3], layer_id=0, segment_index=0,
                        color_id=None, feedrate=1.0, extrusion=0.0, is_travel=False) for j, q in enumerate(corners)]
-    _a, err_c = _resolve_all_axis_angles_coupled(raw_c, axes, ref, machine, step8)
+    _a, err_c = _resolve(raw_c, axes, ref, machine, step8)
     dev = np.maximum(np.asarray(err), np.asarray(err_c).reshape(-1, 3).max(axis=1))
     return np.asarray(a), np.degrees(dev)
 
@@ -403,6 +412,17 @@ def split_along_level(vertices, faces, phi, face_mask, level):
 
 
 
+def _faces_within(points: np.ndarray, tri: np.ndarray, centers: np.ndarray, radius: float) -> np.ndarray:
+    """Faces dont un sommet ou le centre est a `radius` (inclus) d'un point de `points`.
+    Meme resultat que la distance exacte comparee a `radius`, mais la requete est BORNEE (pas de recherche du plus
+    proche au-dela du rayon : l'immense majorite des faces en est loin) et parallele sur tous les coeurs."""
+    tree = cKDTree(points)
+    bound = np.nextafter(float(radius), np.inf)          # borne exclusive de scipy : `d <= radius` reste inclus
+    vertex_near = tree.query(tri.reshape(-1, 3), distance_upper_bound=bound, workers=-1)[0].reshape(-1, 3).min(axis=1)
+    centre_near = tree.query(centers, distance_upper_bound=bound, workers=-1)[0]
+    return np.minimum(vertex_near, centre_near) <= radius
+
+
 @dataclass(frozen=True)
 class PartitionShape:
     """Decoupage de `partition` : arete vive (angle entre les faces en dessous), lissage des facettes, rayon des
@@ -434,15 +454,11 @@ def partition(z: SkinZones, shape: PartitionShape = PartitionShape(), trim_point
     if trim_points is not None:
         trim_pts = np.asarray(trim_points, dtype=float).reshape(-1, 3)
         if len(trim_pts):
-            tree = cKDTree(trim_pts)
-            near = np.minimum(tree.query(tri.reshape(-1, 3))[0].reshape(-1, 3).min(axis=1), tree.query(centers)[0])
-            status[(status == 0) & (near <= trim_radius)] = STATUS_OBJECT
+            status[(status == 0) & _faces_within(trim_pts, tri, centers, trim_radius)] = STATUS_OBJECT
     for pts, at in (retime or ()):
         pts = np.asarray(pts, dtype=float).reshape(-1, 3)
         if len(pts):
-            tree = cKDTree(pts)
-            near = np.minimum(tree.query(tri.reshape(-1, 3))[0].reshape(-1, 3).min(axis=1), tree.query(centers)[0])
-            sel = near <= trim_radius
+            sel = _faces_within(pts, tri, centers, trim_radius)
             # a mi-chemin entre le moment propre de la face (le plus tot possible : la matiere voisine n'est montee
             # qu'a sa hauteur) et le moment fautif : l'ecart est divise par deux a chaque tour de la boucle de P5
             last[sel] = np.minimum(last[sel], np.minimum((moment[sel] + int(at)) // 2, int(at) - 1))

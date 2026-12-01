@@ -14,6 +14,15 @@ Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le 
 - Ce que l'interface doit faire : `APEX_CONTRACT_VERSION = 16`, `pnpm schema:sync` ; interrupteur « Lissage non
   planaire » actif par defaut (fait le 2026-12-02 par la session du moteur, autorisation temporaire de l'utilisateur).
 
+## Ajout compatible (2026-12-01, session interface, alpha-0.2.3.1.13.0.0.279) : le numero du contrat NE CHANGE PAS (reste 15)
+- `main.py slice`, Element Ardor : apres l'etape « tetrahedralization », une ligne de progression de plus,
+  `{"type": "tet_mesh", "path", "tets", "total"}` ; `path` designe `apercu_tetraedres.f32` dans `output_dir` (float32,
+  `tets` x 4 sommets x (x, y, z), repere moteur, au plus 60 000 tetraedres tires avec une graine fixe ; `total` : nombre
+  reel). Source : `core/preview.py` (rappel installe par `slice_cli.py`, no-op hors du CLI ; une erreur de l'apercu
+  n'arrete jamais le tranchage), appel dans `main._ingest_stage`. Calcul et G-code inchanges ; tests `tests/test_preview.py`.
+- Ce que l'interface fait : anime ce maillage pendant le reste du tranchage (`electron/engine-runner.cjs`,
+  `viewport/viewportTetPreview.ts`). Un consommateur qui ne connait pas `tet_mesh` peut l'ignorer.
+
 ## Contrat 15 (2026-11-29, alpha-0.2.3.1.11.0.15.222) : le numero passe de 14 a 15 (G-code XYZAB change)
 - Machine XYZAB seule (limite #98) : les angles A et B forment une suite continue, un seul des deux jeux equivalents
   ((A, B) ou (A + 180, 180 - B)) ; avant, la tete faisait des demi-tours entre deux points, pivot jusqu'a 40 mm sous le
@@ -139,6 +148,18 @@ Element Ardor, vers la qualite de surface d'Aeolis (limite #92) :
   recoupees exactement (limite #91).
 - Ce que l'interface doit faire : `APEX_CONTRACT_VERSION = 7`, `pnpm schema:sync`. Ancien G-code :
   `"planar_sections": {"loose_match_tol": 0.5}` (a tres peu pres : la plus proche est prise au lieu de la premiere).
+
+## Ajout compatible (2026-11-25, alpha-0.2.3.1.9.1.5.221) : le numero du contrat NE CHANGE PAS (reste le courant)
+- Les refus et erreurs de `main.py slice` portent un champ **`error_code`** (`PPP.Z.L.N`, ex. `FEL.S.2.2`) quand l'erreur est une
+  `ApexError` (`core/errors.py`) ; absent sinon. Meme code dans le journal stderr de `main.py` (`"error_code"`).
+  Registre, signification et gravite de chaque code : `docs/erreurs/registre.txt` (arbre : `docs/erreurs/ARBRE.md`).
+- Rien d'autre ne change : `status`, `message`, `diagnostic`, codes de sortie et G-code sont identiques.
+- Nouveaux refus de step4 (maillage de tetraedres impossible), code `error_code` dans `main.py slice` : `TET.Q.3.1` (indice hors bornes),
+  `TET.S.2.1` (coordonnee NaN ou infinie), `TET.Q.1.5` (volume non fini ou coordonnee > 1 km), et les AUTO-INTERSECTIONS (champ scalaire
+  multivalue) `TET.Q.1.3`, `TET.Q.4.1`, `TET.Q.4.2`. Aucun de ces cas n'apparait sur les 4 modeles de reference (0 faux positif), donc le G-code
+  d'un modele sain est inchange ; un maillage qui se replie ou se recouvre est desormais refuse au lieu d'etre imprime en double.
+- Ce que l'interface peut faire (facultatif) : afficher `error_code` et le libelle du registre au lieu de deviner une cause.
+  Un code inconnu de l'interface (`PAK.M.1.3`) doit s'afficher tel quel.
 
 ## Contrat 6 (2026-11-24) : INCOMPATIBLE, le numero passe de 5 a 6
 - `toolpath2d.min_fill_length` = 0,8 mm par defaut dans le pipeline (`Step6Params`, 0 = aucun filtre) : les cordons de

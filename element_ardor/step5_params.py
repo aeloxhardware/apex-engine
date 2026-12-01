@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional
+from core.errors import ApexError
 
 
-class LayerExtractionError(Exception):
+class LayerExtractionError(ApexError):
     """Levee si le ScalarField ne peut pas etre converti en couches (gradient manquant, champ degenere)."""
+
+    code = "LAY.X.1.1"
 
 
 @dataclass

@@ -1,0 +1,46 @@
+"""Apercu du maillage tetraedrique (core/preview.py) : forme, echantillonnage, no-op sans rappel, jamais bloquant."""
+from types import SimpleNamespace
+
+import numpy as np
+
+from core import preview
+
+
+def _mesh(count: int):
+    vertices = np.arange(count * 4 * 3, dtype=np.float64).reshape(-1, 3)
+    return SimpleNamespace(tet_vertices=vertices, tetrahedra=np.arange(count * 4).reshape(-1, 4), tet_count=count)
+
+
+def test_coords_shape_and_values():
+    mesh = _mesh(2)
+    coords = preview.preview_coords(mesh.tet_vertices, mesh.tetrahedra)
+    assert coords.shape == (2, 4, 3) and coords.dtype == np.float32
+    assert np.array_equal(coords[1, 0], mesh.tet_vertices[4].astype(np.float32))
+
+
+def test_sampling_is_bounded_and_deterministic():
+    mesh = _mesh(50)
+    a = preview.preview_coords(mesh.tet_vertices, mesh.tetrahedra, limit=10)
+    b = preview.preview_coords(mesh.tet_vertices, mesh.tetrahedra, limit=10)
+    assert a.shape == (10, 4, 3) and np.array_equal(a, b)
+
+
+def test_publish_calls_sink_then_noop():
+    seen = []
+    preview.set_tet_mesh_sink(lambda coords, total: seen.append((coords.shape, total)))
+    try:
+        preview.publish_tet_mesh(_mesh(3))
+    finally:
+        preview.set_tet_mesh_sink(None)
+    preview.publish_tet_mesh(_mesh(3))
+    assert seen == [((3, 4, 3), 3)]
+
+
+def test_sink_error_never_raises():
+    def boom(_coords, _total):
+        raise OSError("disque plein")
+    preview.set_tet_mesh_sink(boom)
+    try:
+        preview.publish_tet_mesh(_mesh(1))
+    finally:
+        preview.set_tet_mesh_sink(None)

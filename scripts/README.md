@@ -11,6 +11,7 @@ branche `archives` : `git show archives:scripts/<nom>.py` (voir `docs/ARCHIVES.m
 | `check_hidden_state.py` | pas de `global`, d'environnement `APEX_*` ni de machine en dur | CI |
 | `check_palliatives.py` | registre `docs/PALLIATIFS.md` à jour | CI |
 | `gen_params.py` | schéma JSON et `params.hpp` générés | CI, `tests/test_config_schema.py` |
+| `gen_error_codes.py` | arborescence des codes d'erreur (`docs/erreurs/`), toutes les combinaisons | CI, `tests/test_error_codes.py` |
 | `gen_licences.py` | licences des dépendances | CI |
 | `gen_kinematics_vectors.py` | vecteurs de la description de cinématique | `tests/test_nonplanar.py` |
 | `generate_test_model.py` | modèle de test `l_shape_overhang.stl` | tests |

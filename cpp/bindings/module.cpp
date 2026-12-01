@@ -58,6 +58,17 @@ using DoubleArray = py::array_t<double, py::array::c_style | py::array::forcecas
 using IntArray = py::array_t<std::int64_t, py::array::c_style | py::array::forcecast>;
 using Int32Array = py::array_t<std::int32_t, py::array::c_style | py::array::forcecast>;
 
+// Rappel de progression Python -> std::function. `progress` reste vivant tout l'appel (reference du parametre du
+// lambda appelant) ; le rappel reprend le GIL (le calcul le libere) et ignore une erreur Python (une barre ne casse
+// jamais un calcul). Vide si `progress` est None.
+std::function<void(double)> python_progress(const py::object& progress) {
+    if (progress.is_none()) return {};
+    return [&progress](double fraction) {
+        py::gil_scoped_acquire acquire;
+        try { progress(fraction); } catch (const py::error_already_set&) { PyErr_Clear(); }
+    };
+}
+
 // Lit un point (3,) depuis un tableau numpy quelconque (converti si besoin).
 apex::Vec3 read_vec3(const DoubleArray& array, const char* name) {
     if (array.size() != 3) {
@@ -719,7 +730,7 @@ PYBIND11_MODULE(apex_core, m) {
         "solve_linear_system",
         [](const Int32Array& indptr, const Int32Array& indices, const DoubleArray& data,
            const DoubleArray& b, bool direct, double tolerance, int max_iterations,
-           const py::object& initial_guess) {
+           const py::object& initial_guess, const py::object& progress) {
             const auto node_count = static_cast<std::int64_t>(indptr.size()) - 1;
             if (b.size() != node_count) {
                 throw std::invalid_argument("b doit avoir une valeur par noeud");
@@ -740,7 +751,7 @@ PYBIND11_MODULE(apex_core, m) {
                 res = apex::solve_linear_system(
                     indptr.data(), indices.data(), data.data(), node_count, b.data(),
                     direct ? apex::SolverKind::Direct : apex::SolverKind::Iterative, tolerance,
-                    max_iterations, guess);
+                    max_iterations, guess, python_progress(progress));
             }
 
             py::array_t<double> values(static_cast<py::ssize_t>(node_count));
@@ -753,6 +764,7 @@ PYBIND11_MODULE(apex_core, m) {
         },
         py::arg("indptr"), py::arg("indices"), py::arg("data"), py::arg("b"), py::arg("direct"),
         py::arg("tolerance"), py::arg("max_iterations"), py::arg("initial_guess") = py::none(),
+        py::arg("progress") = py::none(),
         "Resout A.phi = b (CSR, SPD). Rend (values, info). `converged=False` => "
         "l'appelant doit retomber sur le solveur Python.");
 
@@ -1063,7 +1075,7 @@ PYBIND11_MODULE(apex_core, m) {
            const DoubleArray& shape_gradients, const DoubleArray& volumes,
            const IntArray& source_nodes, double time_factor, double anchor_weight,
            double tolerance, int max_iterations, std::int64_t direct_threshold,
-           const py::object& origin, const DoubleArray& up) {
+           const py::object& origin, const DoubleArray& up, const py::object& progress) {
             const auto tet_count = static_cast<std::int64_t>(tetrahedra.shape(0));
             const auto node_count = static_cast<std::int64_t>(tet_vertices.shape(0));
             apex::HeatParams p;
@@ -1078,6 +1090,7 @@ PYBIND11_MODULE(apex_core, m) {
                 for (int i = 0; i < 3; ++i) p.origin[i] = o.data()[i];
                 for (int i = 0; i < 3; ++i) p.up[i] = up.data()[i];
             }
+            p.progress = python_progress(progress);
             apex::HeatResult res;
             {
                 py::gil_scoped_release release;
@@ -1095,6 +1108,7 @@ PYBIND11_MODULE(apex_core, m) {
         py::arg("volumes"), py::arg("source_nodes"), py::arg("time_factor"),
         py::arg("anchor_weight"), py::arg("tolerance"), py::arg("max_iterations"),
         py::arg("direct_threshold"), py::arg("origin"), py::arg("up"),
+        py::arg("progress") = py::none(),
         "Methode de la chaleur : distance au plateau par noeud, ou None si un solveur "
         "n'a pas converge (l'appelant retombe sur le Python).");
 

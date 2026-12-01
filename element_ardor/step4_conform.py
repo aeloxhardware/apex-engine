@@ -139,8 +139,8 @@ def wide_patch_points(mesh_data, up: np.ndarray, params: ConformParams, field=No
     return pts[keep]
 
 
-def offset(inputs, phi: np.ndarray, params: ConformParams, solver_params, up: np.ndarray
-           ) -> tuple[np.ndarray, np.ndarray]:
+def offset(inputs, phi: np.ndarray, params: ConformParams, solver_params, up: np.ndarray,
+           on_progress=None) -> tuple[np.ndarray, np.ndarray]:
     """(phi + u (voir le module), niveaux). phi est inchange s'il n'y a aucune surface retenue. Niveaux : valeur du
     champ obtenu sur chaque surface parallele aux couches, des plus grandes aux plus petites : surfaces rendues
     entierement paralleles (lambda = 1), dessus plats et plafonds plats. L'etape 5 place chacun a mi-chemin entre
@@ -153,7 +153,7 @@ def offset(inputs, phi: np.ndarray, params: ConformParams, solver_params, up: np
     idx, label = _face_patches(vertices, faces, normals, inputs.platform_faces, up, params)
     shaped, levels = phi, []
     if len(idx):
-        shaped, levels = _shift(inputs, phi, (vertices, faces[idx], label), params, solver_params, up)
+        shaped, levels = _shift(inputs, phi, (vertices, faces[idx], label), params, solver_params, up, on_progress)
     for low, high in ((0.0, params.tilt_min_deg), (180.0 - params.tilt_min_deg, 180.0)):   # dessus, plafonds
         flat = replace(params, tilt_min_deg=low, tilt_max_deg=high, min_width=params.flat_min_width)
         fidx, flabel = _face_patches(vertices, faces, normals, inputs.platform_faces, up, flat)
@@ -164,8 +164,8 @@ def offset(inputs, phi: np.ndarray, params: ConformParams, solver_params, up: np
     return shaped, np.asarray([level for _area_, *level in levels], dtype=float).reshape(-1, 2)
 
 
-def _shift(inputs, phi: np.ndarray, patches: tuple, params: ConformParams, solver_params,
-           up: np.ndarray) -> tuple[np.ndarray, list]:
+def _shift(inputs, phi: np.ndarray, patches: tuple, params: ConformParams, solver_params, up: np.ndarray,
+           on_progress) -> tuple[np.ndarray, list]:
     """(phi + u, niveaux [(aire, valeur)] des morceaux rendus entierement plans) ; `patches` : (sommets, faces
     retenues, morceau par face)."""
     from element_ardor import step4_field_solver as s4
@@ -184,7 +184,7 @@ def _shift(inputs, phi: np.ndarray, patches: tuple, params: ConformParams, solve
     weight[near | free] = solver_params.platform_anchor_weight
     L = s4._assemble_stiffness_matrix(tm, inputs.shape_gradients, inputs.volumes)
     A = (L + sp.diags(weight, format="csr")).tocsr()
-    u = _solve(A, weight * target, solver_params, np.zeros(tm.node_count))
+    u = _solve(A, weight * target, solver_params, np.zeros(tm.node_count), on_progress)
     clean = _clean_patches(phi + u, tm, pts, target_pts + pts @ up, patch, lam, params)
     mask = near & clean[patch[nearest]]
     if mask.any() and _flush(phi, target, (mask, nearest), (pts, target_pts), inputs, patches, params, up):

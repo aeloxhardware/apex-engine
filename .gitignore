@@ -41,3 +41,8 @@ out/
 
 # Artefacts CMake de la racine (regenerables)
 /build/
+
+# Dechets locaux (2026-12-02) : build du lissage natif, rejets de TetGen, vidages de mesure
+cpp/build_skin/
+_skipped.*
+z_droit_*.pkl

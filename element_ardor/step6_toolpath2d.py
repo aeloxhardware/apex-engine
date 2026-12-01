@@ -198,10 +198,20 @@ def run(
     }
 
     from element_ardor import step6_solid      # couches pleines, apres le remplissage (les deux chemins)
-    native_layers = _fill_layers_native(layers, mesh_data, overhang_map, params, isovalue_rank)
-    if native_layers is not None:
-        return step6_solid.apply(native_layers, params, isovalue_rank)
+    with _progress.phase(0.0, _FILL_SHARE):
+        filled = _fill_layers_native(layers, mesh_data, overhang_map, params, isovalue_rank)
+        if filled is None:
+            filled = _fill_layers_python(layers, mesh_data, overhang_map, params, isovalue_rank)
+    _progress.milestone(_FILL_SHARE)
+    with _progress.phase(_FILL_SHARE, 1.0):
+        return step6_solid.apply(filled, params, isovalue_rank)
 
+
+# Part de la barre de l'etape occupee par le remplissage lui-meme ; le reste va aux zones pleines (shapely).
+_FILL_SHARE = 0.2
+
+
+def _fill_layers_python(layers, mesh_data, overhang_map, params, isovalue_rank) -> list[Layer]:
     finished = [0]
 
     def one_layer(layer: Layer) -> Layer:
@@ -218,8 +228,8 @@ def run(
     if workers > 1 and len(layers) > 1:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            return step6_solid.apply(list(pool.map(runtime.bind(one_layer), layers)), params, isovalue_rank)
-    return step6_solid.apply([one_layer(layer) for layer in layers], params, isovalue_rank)
+            return list(pool.map(runtime.bind(one_layer), layers))
+    return [one_layer(layer) for layer in layers]
 
 
 # Remplissage de couches ENTIERES en natif (cpp/src/core/step6_layer.cpp) : classification,

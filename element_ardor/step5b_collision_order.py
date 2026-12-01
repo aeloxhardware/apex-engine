@@ -228,6 +228,7 @@ def run(layers: list[Layer], machine_profile: MachineProfile,
             rot = rotations[start:start + chunk]
             pts = np.matmul(samples[None, :, :], rot.transpose(0, 2, 1)) + poses[start:start + chunk, None, :]
             hit_layers |= _hits(tree, owner_all, pts.reshape(-1, 3), params)
+            _progress.report(k + min(1.0, (start + chunk) / len(poses)), len(layers))   # avancement dans la couche
         hit_layers.discard(k)
         edges.update((k, m) for m in hit_layers)
         if params.support_depth is not None:

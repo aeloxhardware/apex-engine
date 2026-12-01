@@ -30,6 +30,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "apex/types.hpp"
@@ -165,9 +166,15 @@ struct SolveResult {
 
 // `A` en CSR (indptr/indices/data), symetrique definie positive par
 // construction. `initial_guess` a nullptr = depart a zero, comme scipy.
+//
+// `progress(f)` (optionnel) : AVANCEMENT REEL du gradient conjugue, f dans [0, 1] = part de la decroissance
+// logarithmique du residu deja obtenue (log(r0/r) / log(r0/seuil)) ; appele au plus tous les 0,5 %, croissant,
+// depuis le fil appelant. Le solveur direct n'a pas d'iterations : il n'appelle rien.
+using ProgressFn = std::function<void(double)>;
+
 SolveResult solve_linear_system(const std::int32_t* indptr, const std::int32_t* indices,
                                 const double* data, std::int64_t node_count, const double* b,
                                 SolverKind kind, double tolerance, int max_iterations,
-                                const double* initial_guess);
+                                const double* initial_guess, const ProgressFn& progress = {});
 
 }  // namespace apex

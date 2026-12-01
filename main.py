@@ -32,7 +32,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from core import progress as _core_progress, runtime
+from core import preview as _preview, progress as _core_progress, runtime
 from core.runtime import RuntimeOptions
 from element_ardor.skin import chain as skin_chain
 from element_ardor.skin.inject import inject as skin_inject
@@ -63,6 +63,7 @@ from element_ardor.step5_layers import LayerParams, run as layers_run
 from element_ardor.step5b_collision_order import CollisionOrderParams, run as collision_order_run
 from element_ardor.step5c_skin_projection import SkinProjectionParams, run as skin_projection_run
 from element_ardor.step5d_planar_sections import PlanarSectionParams, run as planar_sections_run
+from element_ardor.step5_progress import layers_stage_bounds
 from element_ardor.step4_planar import PlanarParams
 from element_ardor.step6_toolpath2d import Step6Params, run as toolpath2d_run
 from element_ardor.step7_scheduling import Step7Params, run as scheduling_run
@@ -444,6 +445,7 @@ def _ingest_stage(mesh_path: str, params: PipelineParams, junction_zones, progre
     _core_progress.set_stage_switcher(None)
     if current[0] == "import":      # jamais bascule (chemin sans jalon) : l'etape existe quand meme, de 0 a 1
         stage("tetrahedralization")
+    _preview.publish_tet_mesh(tet_mesh)   # apercu anime cote interface (no-op hors du CLI)
     print(
         f"[main]   watertight avant/apres reparation : "
         f"{ingest_report.was_watertight_initially}/{ingest_report.is_watertight_after_repair}, "
@@ -455,16 +457,21 @@ def _ingest_stage(mesh_path: str, params: PipelineParams, junction_zones, progre
 def _layers_stage(params: PipelineParams, tet_mesh, mesh_data, scalar_field, region_dependency_graph):
     """Etape 5 (+ ordre contraint par la tete)."""
     print("[main] Etape 5/10 - extraction des couches courbes")
-    with _core_progress.phase(0.0, 0.7 if params.collision_order is not None else 1.0):
+    # La barre est partagee entre les phases effectivement actives (element_ardor/step5_progress.py)
+    bounds = layers_stage_bounds(params.skin_projection, params.planar_sections, params.collision_order,
+                                 runtime.options().native)
+    with _core_progress.phase(*bounds["extract"]):
         layers = layers_run(tet_mesh, mesh_data, scalar_field, region_dependency_graph, params.layers)
     if params.skin_projection is not None:
-        layers, _ = skin_projection_run(layers, mesh_data, params.skin_projection)
+        with _core_progress.phase(*bounds["skin"]):
+            layers, _ = skin_projection_run(layers, mesh_data, params.skin_projection)
     if params.planar_sections is not None:
-        layers, sections = planar_sections_run(layers, mesh_data, tet_mesh, scalar_field, params.planar_sections)
+        with _core_progress.phase(*bounds["planar"]):
+            layers, sections = planar_sections_run(layers, mesh_data, tet_mesh, scalar_field, params.planar_sections)
         print(f"[main]   couches planes recoupees dans le STL : {sections.planar_layers}, boucles remplacees "
               f"{sections.replaced_loops}, gardees {sections.kept_loops}")
     if params.collision_order is not None:
-        with _core_progress.phase(0.7, 1.0):
+        with _core_progress.phase(*bounds["order"]):
             layers, order_report = collision_order_run(layers, params.machine_profile, params.collision_order)
         print(f"[main]   ordre contraint par la tete : {order_report.constraints} contrainte(s), "
               f"{order_report.moved_layers} couche(s) deplacee(s), {order_report.cycle_breaks} violee(s)")
@@ -764,7 +771,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         diagnostic = getattr(exc, "diagnostic", None)
         print(_json.dumps({"type": "log", "level": "error", "code": "surface_inconsistent"
                            if isinstance(exc, SurfaceInconsistentError) else "model_refused",
-                           "message": str(exc), "diagnostic": diagnostic}, default=str), file=sys.stderr)
+                           "message": str(exc), "diagnostic": diagnostic,
+                           "error_code": getattr(exc, "code", None)}, default=str), file=sys.stderr)
         print(str(exc), file=sys.stderr)
         return 3
     if args.output_gcode:

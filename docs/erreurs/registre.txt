@@ -1,0 +1,432 @@
+# Registre des codes d'erreur Apex — SOURCE DE VÉRITÉ (édité à la main).
+#
+# Format du code : PPP.Z.L.N  (ex. FEL.S.2.2)
+#   PPP  3 lettres, préfixe prononçable de l'étape ou du sous-système (racine : anglais américain)
+#   Z    1 lettre, zone dans le préfixe              (A à Y ; Z est réservée : « non classé »)
+#   L    1 chiffre, emplacement exact dans la zone    (1 à 9 ; 0 = « emplacement non précisé »)
+#   N    1 chiffre, nature dans l'emplacement         (1 à 9 ; 0 = « nature non précisée »)
+# Chaque niveau n'a de sens que dans son parent : le même chiffre peut vouloir dire autre chose ailleurs.
+#
+# Lignes :
+#   PPP                | libellé                                        -> préfixe
+#   PPP.Z              | libellé                                        -> zone
+#   PPP.Z.L            | libellé                                        -> emplacement
+#   PPP.Z.L.N          | libellé | statut | gravité | balise | preuve   -> code
+#
+# statut  : V = vérifié (l'exception ou le comportement existe dans le code ; preuve obligatoire)
+#           H = hypothèse (cause plausible, pas encore observée ni relevée dans le code)
+# gravité : F = fatale (le run s'arrête avec une erreur)
+#           D = dégradée (le run continue avec un résultat approximatif ou un repli)
+#           S = silencieuse (aucune exception, le résultat peut être faux)
+# balise  : entree, geometrie, numerique, ressource, natif, machine, interne, contrat, rig
+# preuve  : chemin::Symbole (le symbole doit apparaître dans le fichier) ou simple chemin de fichier
+#
+# Les combinaisons absentes de ce fichier sont générées comme « non attribuées » (scripts/gen_error_codes.py).
+# Les chiffres 0 (repli) et la zone Z sont générés automatiquement : ne pas les écrire ici.
+
+# ---------------------------------------------------------------- LOD : étape 1, ingestion
+LOD | ingestion du modèle (étape 1, element_ardor/step1_*.py)
+LOD.F | fichier d'entrée
+LOD.F.1 | lecture du fichier
+LOD.F.1.1 | fichier introuvable ou illisible | H | F | entree
+LOD.F.1.2 | le fichier ne contient aucune géométrie | V | F | entree | element_ardor/step1_types.py::MeshIngestError
+LOD.F.1.3 | le fichier est chargé mais ne contient aucune face | V | F | entree | element_ardor/step1_types.py::MeshIngestError
+LOD.F.1.4 | le fichier ne donne pas un maillage exploitable | V | F | entree | element_ardor/step1_types.py::MeshIngestError
+LOD.F.1.5 | plusieurs objets alors que allow_multi_mesh est faux | V | F | entree | element_ardor/step1_types.py::MeshIngestError
+LOD.F.2 | échelle et dimensions
+LOD.F.2.1 | modèle trop grand pour le plateau | V | F | entree | element_ardor/step1_types.py::ModelTooLargeError
+LOD.F.2.2 | unités ou échelle incohérentes | H | D | entree
+LOD.F.2.3 | modèle microscopique (échelle erronée) | H | D | entree
+LOD.S | surface (triangles)
+LOD.S.1 | topologie
+LOD.S.1.1 | surface non étanche après réparation | V | F | geometrie | element_ardor/step1_ingest.py::MeshIngestError
+LOD.S.1.2 | arêtes non manifold | H | F | geometrie
+LOD.S.1.3 | surface irréparable | V | F | geometrie | element_ardor/step1_ingest.py::MeshIngestError
+LOD.S.1.4 | surface incohérente après maillage volumique | V | F | geometrie | element_ardor/step1_types.py::SurfaceInconsistentError
+LOD.S.2 | dégénérescences
+LOD.S.2.1 | triangles d'aire nulle | H | D | geometrie
+LOD.S.2.2 | sommets dupliqués non soudés | H | D | geometrie
+LOD.S.2.3 | parois plus fines que la maille | V | S | geometrie | docs/limites/086.md
+LOD.S.3 | auto-intersections de la surface
+LOD.S.3.1 | auto-intersections détectées | H | D | geometrie
+LOD.S.3.2 | auto-intersections que TetGen refuse et que la réparation ne corrige pas | V | F | geometrie | element_ardor/step1_ingest.py::MeshIngestError
+LOD.S.3.3 | résolution des auto-intersections trop longue | H | D | ressource
+LOD.J | jonctions (étape 1b)
+LOD.J.1 | détection des jonctions
+LOD.J.1.1 | jonction non détectée | H | S | geometrie
+LOD.J.1.2 | fausse jonction détectée | H | S | geometrie
+LOD.M | ressources
+LOD.M.1 | mémoire et temps
+LOD.M.1.1 | mémoire insuffisante à l'ingestion | H | F | ressource
+LOD.M.1.2 | ingestion anormalement longue | H | D | ressource
+
+# ---------------------------------------------------------------- JUT : étape 2, surplombs
+JUT | surplombs (étape 2, step2_overhang.py)
+JUT.M | mesure du surplomb
+JUT.M.1 | référence : verticale machine
+JUT.M.1.1 | normale de face non définie | H | S | geometrie
+JUT.M.1.2 | angle de surplomb hors bornes | H | S | numerique
+JUT.M.2 | référence : gradient du champ
+JUT.M.2.1 | gradient nul (plateau) | H | S | numerique
+JUT.M.2.2 | gradient non fini (NaN ou infini) | H | S | numerique
+JUT.P | paramètres
+JUT.P.1 | seuils
+JUT.P.1.1 | seuil de surplomb hors plage | H | F | entree
+JUT.P.1.2 | seuil incohérent avec le profil de machine | H | D | rig
+JUT.B | boucle ouverte
+JUT.B.1 | critère calculé en amont de ce qu'il contraint
+JUT.B.1.1 | surplomb figé avant l'existence du champ scalaire | H | S | interne
+
+# ---------------------------------------------------------------- SEG : étape 3, segmentation
+SEG | segmentation en régions (étape 3, step3_segmentation.py)
+SEG.R | régions
+SEG.R.1 | découpage
+SEG.R.1.1 | échec de la segmentation | V | F | geometrie | element_ardor/step3_segmentation.py::SegmentationError
+SEG.R.1.2 | région vide | H | D | geometrie
+SEG.R.1.3 | région déconnectée de façon inattendue | H | D | geometrie
+SEG.R.2 | graphe de dépendance
+SEG.R.2.1 | cycle dans le graphe de dépendance | H | F | interne
+SEG.R.2.2 | région orpheline | H | D | interne
+SEG.P | paramètres
+SEG.P.1 | seuils
+SEG.P.1.1 | seuils de segmentation incohérents | H | F | entree
+
+# ---------------------------------------------------------------- FEL : étape 4, champ scalaire
+FEL | champ scalaire par la méthode de la chaleur (étape 4, step4_field_solver.py)
+FEL.A | assemblage du système
+FEL.A.1 | matrice du Laplacien
+FEL.A.1.1 | tétraèdre de volume nul | H | S | numerique
+FEL.A.1.2 | tétraèdre inversé | H | S | numerique
+FEL.A.1.3 | sommets coïncidents | H | S | geometrie
+FEL.A.1.4 | système assemblé inexploitable | H | F | numerique
+FEL.A.2 | conditions aux limites
+FEL.A.2.1 | ancrage au plateau impossible : faces de contact absentes | V | F | geometrie | element_ardor/step4_field_solver.py::FieldSolverError
+FEL.A.2.2 | contact avec le plateau vide | H | F | geometrie
+FEL.S | solveur linéaire
+FEL.S.1 | solveur direct (spsolve)
+FEL.S.1.1 | échec du solveur direct | V | F | numerique | element_ardor/step4_field_solver.py::FieldSolverError
+FEL.S.1.2 | mémoire insuffisante au solveur direct | H | F | ressource
+FEL.S.2 | gradient conjugué
+FEL.S.2.1 | entrée illégale | V | F | numerique | element_ardor/step4_field_solver.py::FieldSolverError
+FEL.S.2.2 | non-convergence | V | F | numerique | element_ardor/step4_field_solver.py::FieldSolverError
+FEL.S.3 | préconditionneur ILU
+FEL.S.3.1 | échec de la factorisation ILU | V | F | numerique | element_ardor/step4_field_solver.py::FieldSolverError
+FEL.S.4 | solveur natif
+FEL.S.4.1 | solveur natif indisponible, repli sur Python | H | D | natif
+FEL.S.4.2 | solveur natif non convergent, repli sur Python | H | D | natif
+FEL.C | champ obtenu
+FEL.C.1 | valeurs
+FEL.C.1.1 | NaN ou infini dans φ | H | S | numerique
+FEL.C.1.2 | sommets coïncidents avec des φ différents | H | S | geometrie
+FEL.C.1.3 | champ multivalué détecté après coup (gradients retournés entre voisins) | H | S | geometrie
+FEL.C.2 | topologie des isovaleurs
+FEL.C.2.1 | minima ou maxima locaux (îlots) | H | S | geometrie
+FEL.C.2.2 | plateau (gradient proche de zéro) | H | S | numerique
+FEL.C.2.3 | isovaleurs ex æquo sans règle de départage | H | S | interne
+FEL.T | temps et résolution
+FEL.T.1 | durée
+FEL.T.1.1 | résolution trop fine, calcul très long | H | D | ressource
+
+# ---------------------------------------------------------------- LAY : étape 5, couches
+LAY | couches : isosurfaces, ordre, contours (étape 5, 5b, 5c, 5d)
+LAY.X | extraction des isosurfaces (marching tetrahedra)
+LAY.X.1 | extraction
+LAY.X.1.1 | échec de l'extraction des couches | V | F | geometrie | element_ardor/step5_layers.py::LayerExtractionError
+LAY.X.1.2 | isosurface non fermée | H | S | geometrie
+LAY.X.1.3 | sommets d'isosurface dupliqués non soudés | H | S | geometrie
+LAY.O | ordre des couches
+LAY.O.1 | tri par isovaleur
+LAY.O.1.1 | isovaleurs ex æquo, ordre non déterministe | H | S | interne
+LAY.O.1.2 | ordre incompatible avec les dépendances | H | S | interne
+LAY.O.2 | collision d'ordre (5b)
+LAY.O.2.1 | couche qui heurte une couche déjà imprimée | H | D | machine
+LAY.K | contours et peau (5c)
+LAY.K.1 | projection des contours
+LAY.K.1.1 | point projeté hors tolérance | H | D | geometrie
+LAY.K.1.2 | projection échouée | H | D | geometrie
+LAY.K.2 | garde-fou mémoire
+LAY.K.2.1 | mémoire du processus dépassée, arrêt | V | F | ressource | element_ardor/skin/_memory.py::MemoryError
+LAY.K.2.2 | garde-fou mémoire inopérant | V | D | ressource | element_ardor/skin/_memory.py::OSError
+LAY.P | sections planes (5d, étape 4 plane)
+LAY.P.1 | section
+LAY.P.1.1 | section vide | H | D | geometrie
+LAY.P.1.2 | section ouverte | H | S | geometrie
+
+# ---------------------------------------------------------------- PAT : étape 6, trajectoires 2D
+PAT | trajectoires 2D, contours (étape 6, step6_toolpath2d.py)
+PAT.G | génération
+PAT.G.1 | contours
+PAT.G.1.1 | échec de la génération des trajectoires | V | F | geometrie | element_ardor/step6_params.py::ToolpathGenerationError
+PAT.G.1.2 | contour auto-intersécant | H | D | geometrie
+PAT.G.1.3 | contour vide | H | D | geometrie
+PAT.P | paramètres
+PAT.P.1 | largeurs et pas
+PAT.P.1.1 | largeur de ligne incompatible avec la paroi | H | D | entree
+
+# ---------------------------------------------------------------- FIL : remplissage et ponts
+FIL | remplissage, ponts, couches pleines (step6_infill.py, step6_bridge_runs.py, step6_solid.py)
+FIL.I | remplissage
+FIL.I.1 | motif
+FIL.I.1.1 | motif de remplissage vide | H | D | geometrie
+FIL.I.1.2 | bouts de remplissage trop courts retirés | H | D | geometrie
+FIL.B | ponts
+FIL.B.1 | portée
+FIL.B.1.1 | pont sans appui des deux côtés | H | D | geometrie
+FIL.B.1.2 | portée de pont excessive | H | D | geometrie
+FIL.S | couches pleines
+FIL.S.1 | génération
+FIL.S.1.1 | couche pleine non générée | H | D | geometrie
+
+# ---------------------------------------------------------------- QUE : étape 7, couleurs et ordre d'impression
+QUE | couleurs et planification de l'ordre d'impression (étape 7, step7_*.py)
+QUE.C | carte de couleur
+QUE.C.1 | application
+QUE.C.1.1 | carte de couleur incompatible avec le maillage | H | F | entree
+QUE.C.1.2 | région sans couleur | H | D | entree
+QUE.O | ordonnancement
+QUE.O.1 | planification
+QUE.O.1.1 | échec de la planification | V | F | interne | element_ardor/step7_params.py::SchedulingError
+QUE.O.1.2 | trou temporaire jamais comblé | H | D | interne
+QUE.O.1.3 | cycle de dépendance entre couleurs | H | F | interne
+
+# ---------------------------------------------------------------- MAC : étape 8, trajectoires machine
+MAC | trajectoires machine (étape 8, 8b, step8_*.py)
+MAC.K | cinématique inverse
+MAC.K.1 | atteignabilité
+MAC.K.1.1 | point hors de l'espace atteignable | H | F | machine
+MAC.K.1.2 | singularité de l'axe rotatif | H | D | machine
+MAC.K.1.3 | limite d'axe dépassée | H | F | machine
+MAC.R | résolution des points
+MAC.R.1 | résolution
+MAC.R.1.1 | résolution des points de trajectoire impossible | V | F | machine | element_ardor/step8_params.py::ToolpathResolutionError
+MAC.L | lissage
+MAC.L.1 | lissage non planaire
+MAC.L.1.1 | lissage hors des limites de la machine | H | D | machine
+MAC.L.1.2 | lissage qui déforme le contour | H | D | geometrie
+MAC.T | trajets à vide (8b)
+MAC.T.1 | routage
+MAC.T.1.1 | trajet à vide sans routage qui collisionne | H | D | machine
+MAC.T.1.2 | résidu de lift-and-traverse | H | D | machine
+
+# ---------------------------------------------------------------- SUP : étape 9b, appui sous le dépôt
+SUP | vérification d'appui sur la trajectoire réelle (étape 9b, step9b_support_check.py)
+SUP.M | mesure
+SUP.M.1 | appui
+SUP.M.1.1 | point de dépôt sans matière dessous | H | D | geometrie
+SUP.M.1.2 | taux de matière sans appui au-dessus du seuil | H | D | geometrie
+SUP.M.1.3 | mesure impossible (trajectoire vide) | H | F | interne
+
+# ---------------------------------------------------------------- HIT : étape 9, collisions
+HIT | simulation de collision (étape 9, step9_*.py)
+HIT.S | simulation
+HIT.S.1 | collisions détectées
+HIT.S.1.1 | collision tête/pièce | H | D | machine
+HIT.S.1.2 | collision buse/matière déjà déposée | H | D | machine
+HIT.S.1.3 | collision avec le plateau | H | D | machine
+HIT.S.2 | primitives de la tête
+HIT.S.2.1 | primitive de tête invalide | H | F | rig
+HIT.F | contrôle rapide
+HIT.F.1 | arbre k-d
+HIT.F.1.1 | arbre k-d de matière passée vide | H | D | interne
+HIT.F.1.2 | écart entre contrôle rapide et contrôle exact | H | S | interne
+
+# ---------------------------------------------------------------- TUN : étape 10, ajustement
+TUN | ajustement et réorientation (étape 10, step10_*.py)
+TUN.R | réorientation
+TUN.R.1 | recherche d'orientation
+TUN.R.1.1 | aucune orientation sans collision | H | D | machine
+TUN.R.1.2 | orientation hors des limites d'axe | H | D | machine
+TUN.L | boucle d'ajustement
+TUN.L.1 | convergence
+TUN.L.1.1 | boucle de réajustement sans convergence | H | F | interne
+TUN.L.1.2 | relance des étapes 3 et 9 trop longue | H | D | ressource
+
+# ---------------------------------------------------------------- TET : maillage volumique
+TET | maillage volumique en tétraèdres (step1_tetgen_*.py, _tetrahedralize_worker.py)
+TET.G | TetGen
+TET.G.1 | exécution
+TET.G.1.1 | plantage de TetGen | V | F | natif | element_ardor/step1_tetgen_run.py::_TetgenCrashError
+TET.G.1.2 | conflit de noms de fichiers temporaires | V | F | natif | element_ardor/step1_tetgen_run.py::_TetgenNamedConflictError
+TET.G.1.3 | TetGen dépasse le délai | H | F | ressource
+TET.G.1.4 | TetGen échoue avec un code de retour | H | F | natif
+TET.G.2 | graines et trous
+TET.G.2.1 | aucun point intérieur garanti trouvé par échantillonnage | V | F | geometrie | element_ardor/step1_tetgen_seeds.py::MeshIngestError
+TET.G.2.2 | graine de raffinement tombée dans une zone de jonction | V | F | geometrie | element_ardor/step1_tetgen_run.py::MeshIngestError
+TET.G.2.3 | coque vide ou dégénérée, point intérieur impossible | V | F | geometrie | element_ardor/step1_tetgen_seeds.py::MeshIngestError
+TET.G.2.4 | aucune graine « rest » hors de toutes les zones de jonction | V | F | geometrie | element_ardor/step1_tetgen_seeds.py::MeshIngestError
+TET.G.2.5 | graine « rest » impossible à pousser à l'intérieur sans retomber en zone de jonction | V | F | geometrie | element_ardor/step1_tetgen_seeds.py::MeshIngestError
+TET.G.3 | processus de travail
+TET.G.3.1 | worker TetGen sans réponse | H | F | ressource
+TET.G.3.2 | worker TetGen tué par le système | H | F | ressource
+TET.Q | qualité du maillage
+TET.Q.1 | éléments
+TET.Q.1.1 | volume nul : sommets distincts, coplanaires ou alignés (compté, avertissement) | V | D | geometrie | element_ardor/tet_validation.py
+TET.Q.1.2 | tétraèdre inversé | H | S | geometrie
+TET.Q.1.3 | tétraèdre dont le centre est à l'intérieur d'un autre : le maillage se recouvre, champ multivalué | V | F | geometrie | element_ardor/tet_validation.py
+TET.Q.1.4 | éléments très aplatis | H | D | geometrie
+TET.Q.1.5 | volume non fini, ou coordonnée aberrante (plus de 1 km) | V | F | numerique | element_ardor/tet_validation.py
+TET.Q.1.6 | deux sommets distincts de mêmes coordonnées (compté, avertissement) | V | D | geometrie | element_ardor/tet_validation.py
+TET.Q.3 | indices de sommets
+TET.Q.3.1 | indice de sommet hors bornes | V | F | interne | element_ardor/tet_validation.py
+TET.Q.3.2 | même indice de sommet répété dans un tétraèdre (compté, avertissement) | V | D | interne | element_ardor/tet_validation.py
+TET.Q.4 | repli du maillage (auto-intersection)
+TET.Q.4.1 | deux tétraèdres voisins du même côté de leur face commune : le maillage se replie | V | F | geometrie | element_ardor/tet_validation.py
+TET.Q.4.2 | face partagée par plus de deux tétraèdres : le maillage se recouvre | V | F | geometrie | element_ardor/tet_validation.py
+TET.Q.2 | couverture
+TET.Q.2.1 | volume non couvert par les tétraèdres | H | S | geometrie | core/tet_coverage.py
+TET.S | sommets
+TET.S.1 | soudage
+TET.S.1.1 | sommets coïncidents non soudés | H | S | geometrie
+TET.S.1.2 | sommets isolés | H | D | geometrie
+TET.S.2 | valeurs des coordonnées
+TET.S.2.1 | coordonnée de sommet non finie (NaN ou infinie) | V | F | numerique | element_ardor/tet_validation.py
+TET.M | ressources
+TET.M.1 | taille
+TET.M.1.1 | nombre de tétraèdres excessif | H | F | ressource
+TET.M.1.2 | tétraédralisation anormalement longue | H | D | ressource
+
+# ---------------------------------------------------------------- NET : TetraNet
+NET | TetraNet, maillage natif (tetranet/)
+NET.W | soudage
+NET.W.1 | sommets
+NET.W.1.1 | soudage des sommets incomplet | H | S | geometrie
+NET.F | fidélité de la coque
+NET.F.1 | écart à la surface
+NET.F.1.1 | écart supérieur à 0,1 mm sur la coque | V | D | geometrie | docs/limites/086.md
+NET.F.1.2 | parois plus fines que la maille | V | D | geometrie | docs/limites/086.md
+NET.F.2 | arêtes vives
+NET.F.2.1 | protection des arêtes vives non fiable | V | D | geometrie | docs/limites/086.md
+NET.N | noyau natif
+NET.N.1 | disponibilité
+NET.N.1.1 | TetraNet demandé mais le noyau natif est absent | V | F | natif | element_ardor/step1_ingest.py::TetraNet
+NET.P | progression
+NET.P.1 | signal
+NET.P.1.1 | progression non remontée | H | D | interne
+
+# ---------------------------------------------------------------- NAT : noyau natif C++
+NAT | noyau natif C++ (core/_cpp.py, cpp/)
+NAT.L | chargement
+NAT.L.1 | bibliothèque
+NAT.L.1.1 | bibliothèque native introuvable | V | F | natif | core/_cpp.py::RuntimeError
+NAT.L.1.2 | version de la bibliothèque incompatible | H | F | natif
+NAT.L.1.3 | dépendance système manquante | H | F | natif
+NAT.E | équivalence Python et C++
+NAT.E.1 | résultats
+NAT.E.1.1 | divergence entre Python et C++ | H | S | natif
+NAT.E.1.2 | repli natif vers Python déclenché | H | D | natif
+NAT.B | construction
+NAT.B.1 | compilation
+NAT.B.1.1 | échec de compilation du noyau natif | H | F | natif
+
+# ---------------------------------------------------------------- RUN : orchestration et exécution
+RUN | orchestration, options d'exécution, progression (main.py, core/runtime.py, core/progress.py)
+RUN.O | orchestration du pipeline
+RUN.O.1 | enchaînement
+RUN.O.1.1 | étape échouée sans code d'erreur propre | H | F | interne
+RUN.O.1.2 | relance sélective incohérente | H | S | interne
+RUN.O.1.3 | interblocage entre processus ou fils | H | F | interne
+RUN.R | options d'exécution
+RUN.R.1 | options
+RUN.R.1.1 | option d'exécution inconnue | H | F | entree
+RUN.R.1.2 | combinaison d'options incohérente | H | F | entree
+RUN.R.1.3 | état de run introuvable | H | F | interne
+RUN.P | progression
+RUN.P.1 | signaux
+RUN.P.1.1 | aucun signal de progression depuis trop longtemps | H | D | interne
+RUN.P.1.2 | progression non monotone | H | D | interne
+RUN.M | ressources de la machine hôte
+RUN.M.1 | mémoire et calcul
+RUN.M.1.1 | mémoire du processus saturée | H | F | ressource
+RUN.M.1.2 | ordinateur sous-dimensionné pour le modèle | H | D | ressource
+RUN.T | durée
+RUN.T.1 | étapes longues
+RUN.T.1.1 | étape anormalement longue sans être en défaut | H | D | ressource
+
+# ---------------------------------------------------------------- PAK : contrat avec l'interface
+PAK | contrat moteur et interface (CONTRACT_CHANGES.md, config/schema.py)
+PAK.V | versions
+PAK.V.1 | numéros de version
+PAK.V.1.1 | version du contrat incompatible | H | F | contrat
+PAK.V.1.2 | version d'Apex absente | H | D | contrat
+PAK.M | messages
+PAK.M.1 | format
+PAK.M.1.1 | message mal formé | H | F | contrat
+PAK.M.1.2 | champ obligatoire absent | H | F | contrat
+PAK.M.1.3 | code d'erreur inconnu de l'interface | H | D | contrat
+PAK.P | paramètres
+PAK.P.1 | validation
+PAK.P.1.1 | paramètre absent du schéma | H | F | entree | config/schema.py
+PAK.P.1.2 | valeur de paramètre hors plage | H | F | entree | config/schema.py
+
+# ---------------------------------------------------------------- EXP : export G-code
+EXP | export du G-code et en-tête chiffré (file_io/)
+EXP.G | G-code
+EXP.G.1 | écriture
+EXP.G.1.1 | axe hors limites écrit dans le G-code | H | F | machine
+EXP.G.1.2 | longueur de pivot absente | H | F | rig
+EXP.G.1.3 | vitesse invalide | H | F | entree
+EXP.H | en-tête chiffré
+EXP.H.1 | chiffrement
+EXP.H.1.1 | paquet de chiffrement absent | V | F | contrat | file_io/apex_header.py::cryptography
+EXP.H.1.2 | signature invalide | H | F | contrat
+EXP.H.1.3 | déchiffrement échoué | H | F | contrat
+EXP.V | visualisation
+EXP.V.1 | export
+EXP.V.1.1 | export de visualisation échoué | H | D | interne
+EXP.K | description de cinématique
+EXP.K.1 | cohérence
+EXP.K.1.1 | description incohérente avec le profil de machine | H | F | rig
+
+# ---------------------------------------------------------------- RIG : profils de machine et de tête
+RIG | profils de machine, de tête et de plateau (res/machines/, config/machine_profiles.py)
+RIG.M | profil de machine
+RIG.M.1 | chargement
+RIG.M.1.1 | profil de machine introuvable | H | F | rig
+RIG.M.1.2 | profil de machine invalide | H | F | rig
+RIG.M.1.3 | limites d'axe incohérentes | H | F | rig
+RIG.T | tête d'impression
+RIG.T.1 | modèle de tête
+RIG.T.1.1 | modèle de tête inconnu | V | F | rig | file_io/mesh_loader.py::FileNotFoundError
+RIG.T.1.2 | géométrie de tête invalide | H | F | rig
+RIG.T.1.3 | longueur de pivot incohérente | H | F | rig
+RIG.P | plateau
+RIG.P.1 | dimensions
+RIG.P.1.1 | rayon ou hauteur de plateau absent | H | F | rig
+
+# ---------------------------------------------------------------- GUI : interface
+GUI | interface TypeScript (dépôt séparé, non relu ici : tout est hypothèse)
+GUI.C | communication avec le moteur
+GUI.C.1 | liaison
+GUI.C.1.1 | moteur sans réponse | H | D | interne
+GUI.C.1.2 | réponse du moteur invalide | H | F | contrat
+GUI.M | modèle utilisateur
+GUI.M.1 | import
+GUI.M.1.1 | fichier refusé par l'interface | H | F | entree
+GUI.D | diagnostic affiché
+GUI.D.1 | messages d'attente
+GUI.D.1.1 | message d'attente fondé sur un simple délai, sans état moteur | H | D | interne
+
+# ---------------------------------------------------------------- FIX : réparation du maillage
+FIX | réparation du maillage (mesh_doctor.py, step1_repair.py)
+FIX.D | autodocteur
+FIX.D.1 | exécution
+FIX.D.1.1 | autodocteur : TetGen dépasse le délai | V | F | ressource | element_ardor/mesh_doctor.py::TETGEN_TIMEOUT_S
+FIX.D.1.2 | autodocteur : TetGen échoue | V | F | natif | element_ardor/mesh_doctor.py::returncode
+FIX.R | réparation de surface
+FIX.R.1 | résultat
+FIX.R.1.1 | réparation sans effet | H | D | geometrie
+FIX.R.1.2 | la réparation modifie le volume | H | S | geometrie
+FIX.R.1.3 | échec de PyMeshFix | H | F | natif
+
+# ---------------------------------------------------------------- AEO : Element Aeolis
+AEO | Element Aeolis, tranchage alternatif (element_aeolis/)
+AEO.S | tranchage général
+AEO.S.1 | maillage et sections
+AEO.S.1.1 | maillage vide | V | F | entree | element_aeolis/general.py::NotSliceableError
+AEO.S.1.2 | aucune face tournée vers le haut | V | F | geometrie | element_aeolis/general.py::NotSliceableError
+AEO.S.1.3 | aucune section : maillage ouvert ou dégénéré | V | F | geometrie | element_aeolis/general.py::NotSliceableError
+AEO.H | champ de hauteur
+AEO.H.1 | validité
+AEO.H.1.1 | dessus et dessous ne couvrent pas la même empreinte | V | F | geometrie | element_aeolis/heightfield.py::NotAHeightfieldError
+AEO.H.1.2 | le dessus passe sous le dessous | V | F | geometrie | element_aeolis/heightfield.py::NotAHeightfieldError
+AEO.H.1.3 | volume intégré différent du volume du maillage | V | F | geometrie | element_aeolis/heightfield.py::NotAHeightfieldError

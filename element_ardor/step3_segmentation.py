@@ -42,10 +42,13 @@ from core.mesh_types import (
     RotationAxisSpec,
 )
 from core.spatial import KDTree
+from core.errors import ApexError
 
 
-class SegmentationError(Exception):
+class SegmentationError(ApexError):
     """Levee si la segmentation produit un resultat physiquement invalide (cycle de dependances)."""
+
+    code = "SEG.R.1.1"
 
 
 @dataclass

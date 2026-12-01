@@ -389,11 +389,13 @@ def run(
             degenere (norme de gradient quasi nulle partout).
     """
     isovalues = _generate_isovalues(scalar_field, tet_mesh, params)
+    _progress.milestone(0.01)                # R-017 : isovaleurs
 
     tet_values_per_tet = scalar_field.values[tet_mesh.tetrahedra]  # (T,4)
     tet_regions = _map_tets_to_regions(tet_mesh, mesh_data, region_dependency_graph)
     region_ranks = _compute_region_ranks(region_dependency_graph)
     volumes = _tet_volumes(tet_mesh)
+    _progress.milestone(0.03)                # regions et volumes
     scale = float(np.ptp(tet_mesh.tet_vertices, axis=0).max()) or 1.0
     # Seuil de connexion spatiale entre boucles (clustering et tri par continuite) : quelques hauteurs de
     # couche separent le prolongement direct d'un cluster de ce qui ne l'est pas (mesure sur le modele en T).
@@ -418,8 +420,9 @@ def run(
 
     raw_layers: list[tuple[float, list[np.ndarray], list[int], tuple[np.ndarray, np.ndarray, np.ndarray]]] = []
     for done, isovalue in enumerate(isovalues):
-        _progress.report(done, len(isovalues))   # R-017 : couches deja extraites
+        _progress.report(done, len(isovalues), span=(0.05, 0.92))   # R-017 : couches deja extraites
         raw_layers.extend(_extract_layer_entries(float(isovalue), ctx))
+    _progress.milestone(0.92)                # toutes les couches extraites ; reste leur ordre
     raw_layers = _order_raw_layers(raw_layers, region_ranks, gap_threshold, params)
 
     return [

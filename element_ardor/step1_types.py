@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 import numpy as np
 import trimesh
+from core.errors import ApexError
 
 
 @dataclass
@@ -77,13 +78,17 @@ class IngestReport:
     mesher_report: Optional[dict] = None
 
 
-class MeshIngestError(Exception):
-    """Levee quand le mesh source ne peut pas etre charge ou exploite."""
+class MeshIngestError(ApexError):
+    """Levee quand le mesh source ne peut pas etre charge ou exploite (code propre a chaque site de levee)."""
+
+    code = "LOD.Z.0.0"
 
 
 class SurfaceInconsistentError(MeshIngestError):
     """Surface trop abimee pour distinguer l'interieur de l'exterieur (R-016) : `str(exc)` est le
     message de l'utilisateur, `exc.diagnostic` le diagnostic chiffre de TetraNet."""
+
+    code = "LOD.S.1.4"
 
     def __init__(self, message: str, diagnostic: dict):
         super().__init__(message)
@@ -94,6 +99,8 @@ class ModelTooLargeError(MeshIngestError):
     """Le modele ne peut tenir sur le plateau DANS AUCUNE position (CLAUDE.md,
     feuille de route « refuser dès l'entrée un modèle trop grand »).
     `footprint_radius` et `platform_radius` en mm, pour l'affichage UI."""
+
+    code = "LOD.F.2.1"
 
     def __init__(self, footprint_radius: float, platform_radius: float, height: float | None = None,
                  max_height: float | None = None):
@@ -181,10 +188,11 @@ def _load_raw_mesh(mesh_path: str, allow_multi_mesh: bool) -> trimesh.Trimesh:
         if not allow_multi_mesh:
             raise MeshIngestError(
                 f"'{mesh_path}' contient plusieurs objets (Scene) mais "
-                "allow_multi_mesh=False. Fusionnez le fichier ou activez ce parametre."
+                "allow_multi_mesh=False. Fusionnez le fichier ou activez ce parametre.",
+                code="LOD.F.1.5",
             )
         if len(loaded.geometry) == 0:
-            raise MeshIngestError(f"'{mesh_path}' ne contient aucune geometrie.")
+            raise MeshIngestError(f"'{mesh_path}' ne contient aucune geometrie.", code="LOD.F.1.2")
         # `to_geometry()` applique les transformations de nœud de la scene (placement des objets d'un 3MF) ;
         # concatener `geometry.values()` les perdait et empilait les pieces a l'origine (R-013).
         loaded = loaded.to_geometry()
@@ -192,10 +200,11 @@ def _load_raw_mesh(mesh_path: str, allow_multi_mesh: bool) -> trimesh.Trimesh:
     if not isinstance(loaded, trimesh.Trimesh):
         raise MeshIngestError(
             f"'{mesh_path}' n'a pas produit un Trimesh exploitable "
-            f"(type obtenu: {type(loaded)})."
+            f"(type obtenu: {type(loaded)}).",
+            code="LOD.F.1.4",
         )
 
     if loaded.faces.shape[0] == 0:
-        raise MeshIngestError(f"'{mesh_path}' est charge mais ne contient aucune face.")
+        raise MeshIngestError(f"'{mesh_path}' est charge mais ne contient aucune face.", code="LOD.F.1.3")
 
     return loaded

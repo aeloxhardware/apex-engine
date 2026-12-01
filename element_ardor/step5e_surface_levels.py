@@ -38,6 +38,7 @@ import numpy as np
 import trimesh
 from scipy.spatial import cKDTree
 
+from core import progress as _progress
 from core.mesh_types import Layer, ScalarField, TetMesh
 
 
@@ -277,14 +278,18 @@ def run(layers: list[Layer], mesh_data, tet_mesh: TetMesh, scalar_field: ScalarF
     vertices, faces = np.asarray(mesh_data.vertices, dtype=float), np.asarray(mesh_data.faces)
     if params.subdivide > 0:
         vertices, faces = trimesh.remesh.subdivide_to_size(vertices, faces, params.subdivide)
+    _progress.milestone(0.05)                                # R-017 : surface subdivisee
     phi = phi_at(vertices, tet_mesh, scalar_field, params.neighbours)
+    _progress.milestone(0.25)                                # champ interpole sur la surface
     tangent_face = surface_gradient(vertices, faces, phi) < params.tangent_gradient
     out = list(layers)
     levels = np.array([layers[k].isovalue for k in todo], dtype=float)
     order = np.argsort(levels)
     by_level = faces_by_level(faces, phi, levels[order])
     near = {k: by_level[r] for r, k in zip(np.argsort(order), todo)}
-    for k, js in todo.items():
+    _progress.milestone(0.4)                                 # faces classees par niveau
+    for done, (k, js) in enumerate(todo.items()):
+        _progress.report(done, len(todo), span=(0.4, 1.0))   # couches deja recoupees
         segments, hit = level_segments(vertices, faces, phi, layers[k].isovalue, near[k])
         cand = _candidates(segments, hit, tangent_face, params)
         out[k] = _layer(layers[k], js, cand, params, report)

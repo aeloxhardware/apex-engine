@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from core.errors import ApexError
 
 
-class ToolpathGenerationError(Exception):
+class ToolpathGenerationError(ApexError):
     """Levee si une couche ne peut produire aucune trajectoire exploitable."""
+
+    code = "PAT.G.1.1"
 
 
 class InfillPattern(Enum):

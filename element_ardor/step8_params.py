@@ -7,15 +7,18 @@ changement de comportement. Les noms restent importables depuis `step8_machine_t
 from __future__ import annotations
 
 from dataclasses import dataclass
+from core.errors import ApexError
 
 
-class ToolpathResolutionError(Exception):
+class ToolpathResolutionError(ApexError):
     """
     Levee uniquement pour une entree structurellement invalide (toolpath_2d
     manquant, schedule pointant vers un segment/couche inexistant) - JAMAIS
     pour une orientation inatteignable, qui est un cas attendu couvert par
     Step8Diagnostic, pas une erreur bloquante.
     """
+
+    code = "MAC.R.1.1"
 
 
 @dataclass

@@ -54,13 +54,14 @@ from .regions import level_geometry
 from . import toolpath as tp
 from .relief import Relief, amplitude, build_relief, cone_minorant  # noqa: F401  (`cone_minorant` : nom historique)
 from .relief import _AMP_FRACTION, _CHAMFER_SAFETY
+from core.errors import ApexValueError
 
 RELIEF_CELL = 0.25           # pas de la grille du relief et de la transformée de distance (mm)
 _MAX_EDGE = 1.0              # côté xy maximal des triangles qu'on déforme (mm)
 _MAX_FACES = 700_000
 
 
-class NotSliceableError(ValueError):
+class NotSliceableError(ApexValueError):
     """Le maillage n'a donné aucune couche (vide, ouvert, dégénéré)."""
 
 
@@ -267,7 +268,7 @@ def analyze(mesh: trimesh.Trimesh, *, nozzle_angle_deg: float, nozzle_reach: flo
             first_layer: float | None, min_layer: float, max_layer: float) -> GeneralPlan:
     """Dessus de la pièce, relief doux et plans des couches. (Étape « heightfield » : analyse du modèle.)"""
     if len(mesh.faces) == 0:
-        raise NotSliceableError("maillage vide")
+        raise NotSliceableError("maillage vide", code="AEO.S.1.1")
     lo, hi = mesh.bounds[0, :2], mesh.bounds[1, :2]
     nx = int(round((hi[0] - lo[0]) / RELIEF_CELL)) + 1
     ny = int(round((hi[1] - lo[1]) / RELIEF_CELL)) + 1
@@ -276,7 +277,7 @@ def analyze(mesh: trimesh.Trimesh, *, nozzle_angle_deg: float, nozzle_reach: flo
     top = hf._rasterize(mesh.triangles[n[:, 2] > 1e-9], xs, ys, keep_max=True, span=(0.0, 0.3))
     bottom = hf._rasterize(mesh.triangles[n[:, 2] < -1e-9], xs, ys, keep_max=False, span=(0.3, 0.6))
     if np.isnan(top).all():
-        raise NotSliceableError("aucune face tournée vers le haut")
+        raise NotSliceableError("aucune face tournée vers le haut", code="AEO.S.1.2")
     z_bottom = float(mesh.bounds[0, 2])
     z_top = float(mesh.bounds[1, 2])
     height = z_top - z_bottom
@@ -331,7 +332,7 @@ def compute_regions(plan: GeneralPlan) -> None:
         st.count -= 1
         st.c = st.c[:-1]
     if not plan.regions:
-        raise NotSliceableError("aucune section : le maillage est ouvert ou dégénéré")
+        raise NotSliceableError("aucune section : le maillage est ouvert ou dégénéré", code="AEO.S.1.3")
 
 
 def layer_paths(plan: GeneralPlan, params, speed_first: float, speed: float):

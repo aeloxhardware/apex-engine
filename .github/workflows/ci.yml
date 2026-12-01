@@ -16,6 +16,8 @@ jobs:
         run: python -I scripts/check_hidden_state.py
       - name: Palliatifs (test et date de revue)
         run: python -I scripts/check_palliatives.py
+      - name: Codes d'erreur (registre valide et fichiers générés à jour)
+        run: python -I scripts/gen_error_codes.py --check
 
   tests:
     runs-on: ubuntu-latest

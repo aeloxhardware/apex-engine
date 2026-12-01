@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from core import runtime
+from core.errors import ApexRuntimeError
 
 _LIB_DIR = Path(__file__).resolve().parent.parent / "cpp" / "lib"
 # Surcharge (ex. cpp/build_dev/lib, voir scripts/build_cpp.py --dev) : permet de
@@ -125,8 +126,9 @@ def grid_mode() -> int:
 def module() -> Any:
     """Le module natif. Leve si absent — a n'appeler qu'apres `enabled()`."""
     if _module is None:
-        raise RuntimeError(
+        raise ApexRuntimeError(
             "Le noyau natif apex_core n'est pas disponible "
-            f"({_load_error}). Compiler avec : python scripts/build_cpp.py"
+            f"({_load_error}). Compiler avec : python scripts/build_cpp.py",
+            code="NAT.L.1.1",
         )
     return _module

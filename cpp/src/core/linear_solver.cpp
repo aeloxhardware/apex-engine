@@ -98,7 +98,8 @@ struct ParallelCg {
 
 SolveResult parallel_jacobi_cg(const std::int32_t* indptr, const std::int32_t* indices,
                                const double* data, std::int64_t n, const double* b,
-                               double tolerance, int max_iterations, const double* guess) {
+                               double tolerance, int max_iterations, const double* guess,
+                               const ProgressFn& progress) {
     SolveResult result;
     result.values.assign(static_cast<std::size_t>(n), 0.0);
     ParallelCg cg{indptr, indices, data, n, {}};
@@ -126,7 +127,7 @@ SolveResult parallel_jacobi_cg(const std::int32_t* indptr, const std::int32_t* i
         return result;
     }
     const double threshold = tolerance * bnorm;
-    double rz_old = 0.0;
+    double rz_old = 0.0, r0 = 0.0, last_reported = 0.0;
     for (int it = 0; it < max_iterations; ++it) {
         const double rnorm = std::sqrt(cg.dot(r.data(), r.data()));
         result.iterations = it;
@@ -134,6 +135,15 @@ SolveResult parallel_jacobi_cg(const std::int32_t* indptr, const std::int32_t* i
         if (rnorm <= threshold) {
             result.converged = true;
             return result;
+        }
+        if (progress) {
+            if (it == 0) r0 = rnorm;
+            const double span = std::log(r0 / threshold);
+            const double f = span > 0.0 ? std::min(1.0, std::max(0.0, std::log(r0 / rnorm) / span)) : 0.0;
+            if (f - last_reported >= 0.005) {
+                last_reported = f;
+                progress(f);
+            }
         }
         cg.for_rows([&](std::int64_t lo, std::int64_t hi) {
             for (std::int64_t i = lo; i < hi; ++i) z[static_cast<std::size_t>(i)] = r[static_cast<std::size_t>(i)] * inv_diag[static_cast<std::size_t>(i)];
@@ -170,7 +180,7 @@ SolveResult parallel_jacobi_cg(const std::int32_t* indptr, const std::int32_t* i
 SolveResult solve_linear_system(const std::int32_t* indptr, const std::int32_t* indices,
                                 const double* data, std::int64_t node_count, const double* b,
                                 SolverKind kind, double tolerance, int max_iterations,
-                                const double* initial_guess) {
+                                const double* initial_guess, const ProgressFn& progress) {
     using SparseMatrix = Eigen::SparseMatrix<double>;
 
     // Vue SANS COPIE sur le CSR fourni par scipy. `Map` impose que les
@@ -197,7 +207,7 @@ SolveResult solve_linear_system(const std::int32_t* indptr, const std::int32_t* 
 
     // Iteratif : CG de Jacobi parallele et reproductible (voir ParallelCg).
     // (L'ancien CG d'Eigen, mono-fil et mesure a x1,01 contre scipy, est retire.)
-    return parallel_jacobi_cg(indptr, indices, data, node_count, b, tolerance, max_iterations, initial_guess);
+    return parallel_jacobi_cg(indptr, indices, data, node_count, b, tolerance, max_iterations, initial_guess, progress);
 }
 
 }  // namespace apex

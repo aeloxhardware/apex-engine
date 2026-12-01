@@ -2,6 +2,8 @@
 un calcul non borne avait sature 47 Go). Windows seulement (sans psutil) ; ailleurs, sans effet."""
 import os
 
+from core.errors import ApexMemoryError, ApexOSError
+
 MAX_PROCESS_BYTES = 12 * 2**30  # memoire du processus au-dela de laquelle on s'arrete
 
 
@@ -25,11 +27,12 @@ def process_bytes():
     k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
     k32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
     if not k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb):
-        raise OSError("GetProcessMemoryInfo a echoue : garde-fou memoire inoperant")
+        raise ApexOSError("GetProcessMemoryInfo a echoue : garde-fou memoire inoperant", code="LAY.K.2.2")
     return c.WorkingSetSize
 
 
 def check_memory(where):
     used = process_bytes()
     if used > MAX_PROCESS_BYTES:
-        raise MemoryError(f"{where} : {used / 2**30:.1f} Go utilises (> {MAX_PROCESS_BYTES / 2**30:.1f}) -- arret")
+        raise ApexMemoryError(f"{where} : {used / 2**30:.1f} Go utilises (> {MAX_PROCESS_BYTES / 2**30:.1f}) -- arret",
+                              code="LAY.K.2.1")

@@ -19,6 +19,8 @@ from typing import Optional
 import numpy as np
 import trimesh
 
+from core.errors import ApexRuntimeError
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 @dataclass
@@ -63,9 +65,11 @@ def tetrahedralize(vertices: np.ndarray, faces: np.ndarray, max_tet_volume: Opti
             proc = subprocess.run([sys.executable, "-m", "element_ardor._tetgen_worker", src, dst],
                                   cwd=_ROOT, capture_output=True, text=True, timeout=TETGEN_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            raise RuntimeError(f"TetGen (autodocteur) depasse {TETGEN_TIMEOUT_S} s (maillage degenere probable)")
+            raise ApexRuntimeError(f"TetGen (autodocteur) depasse {TETGEN_TIMEOUT_S} s (maillage degenere probable)",
+                                   code="FIX.D.1.1")
         if proc.returncode != 0 or not os.path.exists(dst):
-            raise RuntimeError(f"TetGen (autodocteur) a echoue, code {proc.returncode} : {proc.stderr[-2000:]}")
+            raise ApexRuntimeError(f"TetGen (autodocteur) a echoue, code {proc.returncode} : {proc.stderr[-2000:]}",
+                                   code="FIX.D.1.2")
         with np.load(dst) as out:       # fermeture explicite : sous Windows, un .npz ouvert bloque la suppression
             return SurfaceTet(points=np.array(out["node"], dtype=float), cells=np.array(out["elem"], dtype=np.int64))
 

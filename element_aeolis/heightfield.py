@@ -18,13 +18,14 @@ import trimesh
 from shapely.geometry import MultiPolygon, Polygon
 
 from core import progress as _progress
+from core.errors import ApexValueError
 
 _EDGE_EPS = 1e-9
 _FOOTPRINT_CHUNKS = 16
 _FOOTPRINT_MIN_CHUNK = 500
 
 
-class NotAHeightfieldError(ValueError):
+class NotAHeightfieldError(ApexValueError):
     """Le maillage n'est pas un dessous + un dessus au-dessus d'une empreinte XY."""
 
 
@@ -177,9 +178,9 @@ def from_mesh(mesh: trimesh.Trimesh, cell: float = 0.25) -> Heightfield:
     bottom = _rasterize(mesh.triangles[n[:, 2] < -1e-9], xs, ys, keep_max=False, span=(0.1, 0.2))
     covered = ~np.isnan(top)
     if not covered.any() or (covered != ~np.isnan(bottom)).any():
-        raise NotAHeightfieldError("dessus et dessous ne couvrent pas la même empreinte")
+        raise NotAHeightfieldError("dessus et dessous ne couvrent pas la même empreinte", code="AEO.H.1.1")
     if (top[covered] - bottom[covered] < -1e-6).any():
-        raise NotAHeightfieldError("le dessus passe sous le dessous (surplomb ou cavité)")
+        raise NotAHeightfieldError("le dessus passe sous le dessous (surplomb ou cavité)", code="AEO.H.1.2")
     field = Heightfield(xs, ys, top, bottom, _footprint(mesh, span=(0.2, 0.95)))
     if mesh.is_watertight and mesh.volume > 0:
         # Un surplomb ou une cavité laisse du vide entre B et T : le volume intégré dépasse
@@ -192,5 +193,5 @@ def from_mesh(mesh: trimesh.Trimesh, cell: float = 0.25) -> Heightfield:
         if abs(integral - mesh.volume) > 0.02 * mesh.volume + 1e-6:
             raise NotAHeightfieldError(
                 f"volume intégré {integral:.1f} mm³ ≠ volume du maillage {mesh.volume:.1f} mm³ "
-                "(surplomb ou cavité)")
+                "(surplomb ou cavité)", code="AEO.H.1.3")
     return field

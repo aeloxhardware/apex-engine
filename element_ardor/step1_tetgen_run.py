@@ -28,6 +28,7 @@ from element_ardor.step1_tetgen_seeds import (  # noqa: F401
 from element_ardor.step1_types import (  # noqa: F401
     MeshIngestError,
 )
+from core.errors import ApexRuntimeError
 
 
 # Sous-chaines de messages RuntimeError leves par TetGen (relayes via
@@ -155,7 +156,7 @@ def _probe_tetgen_conflicts(mesh: trimesh.Trimesh) -> str:
         return ""
 
 
-class _TetgenCrashError(RuntimeError):
+class _TetgenCrashError(ApexRuntimeError):
     """
     Leve par `_tetrahedralize_once_isolated` quand le sous-processus TetGen
     se termine par un crash natif (code de sortie non nul, typiquement
@@ -166,8 +167,10 @@ class _TetgenCrashError(RuntimeError):
     documenter explicitement la distinction).
     """
 
+    code = "TET.G.1.1"
 
-class _TetgenNamedConflictError(RuntimeError):
+
+class _TetgenNamedConflictError(ApexRuntimeError):
     """
     `RuntimeError` normale (echec Python, pas un crash) MAIS accompagnee du
     texte complet imprime par TetGen (`.tetgen_output`), qui peut nommer
@@ -181,6 +184,8 @@ class _TetgenNamedConflictError(RuntimeError):
     (`_repair_local_self_intersections(..., extra_seed_faces=...)`) sur
     exactement les faces nommees, au lieu d'un repli generique.
     """
+
+    code = "TET.G.1.2"
 
     def __init__(self, message: str, tetgen_output: str = ""):
         super().__init__(message)
@@ -478,7 +483,7 @@ def _run_worker_process(mesh: trimesh.Trimesh, payload: dict, tmp_dir: str) -> d
         error_type = result.get("error_type", "RuntimeError")
         message = result["error"]
         if error_type == "MeshIngestError":
-            raise MeshIngestError(message)
+            raise MeshIngestError(message, code=result.get("error_code") or "TET.G.0.0")
         with open(stdout_path, "rb") as f:
             tetgen_output = f.read().decode("utf-8", errors="replace")
         with open(stderr_path, "rb") as f:
@@ -548,5 +553,6 @@ def _check_seeds_outside_junctions(slab_seed, rest_seed, junction_zones) -> None
                     f"jonction (centre={zone.centroid}, rayon={zone.radius}) - "
                     "raffinement plateau et raffinement jonction se chevauchent "
                     "sur ce modele, non supporte (near_platform_margin ou les "
-                    "zones detectees devraient etre ajustes)."
+                    "zones detectees devraient etre ajustes).",
+                    code="TET.G.2.2",
                 )

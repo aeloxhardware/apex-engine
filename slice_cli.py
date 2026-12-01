@@ -40,7 +40,8 @@ import traceback
 import numpy as np
 
 from config import schema
-from core import _cpp, progress as _core_progress, runtime
+from core import _cpp, preview as _core_preview, progress as _core_progress, runtime
+from core.errors import code_of
 
 EXIT_OK, EXIT_ERROR, EXIT_INVALID, EXIT_REFUSED = 0, 1, 2, 3
 
@@ -81,6 +82,12 @@ def _json_default(value):
 
 def _dumps(obj) -> str:
     return json.dumps(obj, default=_json_default, ensure_ascii=False, allow_nan=False)
+
+
+def _error_extra(exc: BaseException) -> dict:
+    """`error_code` (PPP.Z.L.N, docs/erreurs/) quand l'erreur est une `ApexError`, sinon rien."""
+    code = code_of(exc)
+    return {"error_code": code} if code else {}
 
 
 def _clean(obj):
@@ -228,17 +235,17 @@ def _slice_aeolis(request, final_path, temp_path, progress, log, real_stdout, re
             os.remove(temp_path)
         return refuse("not_a_heightfield", EXIT_REFUSED,
                       f"Ce modele n'est pas une surface en hauteur, Element Aeolis ne peut pas le trancher : {exc}",
-                      algorithm="element-aeolis")
+                      algorithm="element-aeolis", **_error_extra(exc))
     except general.NotSliceableError as exc:
         with contextlib.suppress(FileNotFoundError):
             os.remove(temp_path)
         return refuse("not_sliceable", EXIT_REFUSED, f"Element Aeolis ne peut pas trancher ce modele : {exc}",
-                      algorithm="element-aeolis")
+                      algorithm="element-aeolis", **_error_extra(exc))
     except Exception as exc:  # plantage : code 1, jamais un G-code incomplet
         with contextlib.suppress(FileNotFoundError):
             os.remove(temp_path)
         traceback.print_exc(file=log)
-        return refuse("error", EXIT_ERROR, f"{type(exc).__name__} : {exc}")
+        return refuse("error", EXIT_ERROR, f"{type(exc).__name__} : {exc}", **_error_extra(exc))
     finally:
         _core_progress.end()
     warnings = []
@@ -259,6 +266,14 @@ def _slice_ardor(request: dict, final_path: str, temp_path: str, progress, log, 
         """Avancement reel d'une sous-etape (TetraNet : prepare / tetrahedralize / verify)."""
         _emit(log, {"type": "substep", "slug": slug, "sub": sub, "fraction": float(fraction)})
 
+    def tet_mesh(coords: np.ndarray, total: int) -> None:
+        """Apercu du maillage tetraedrique (core/preview.py) : fichier float32 a cote du G-code, puis une ligne
+        {type: 'tet_mesh'} qui le designe ; l'interface l'anime pendant la suite du tranchage."""
+        path = os.path.join(os.path.dirname(final_path), "apercu_tetraedres.f32")
+        coords.astype("<f4", copy=False).tofile(path)
+        _emit(log, {"type": "tet_mesh", "path": os.path.abspath(path), "tets": int(coords.shape[0]), "total": total})
+
+    _core_preview.set_tet_mesh_sink(tet_mesh)
     try:
         # Le journal libre du pipeline (print) va sur la sortie d'erreur : la sortie standard ne
         # porte que le resultat.
@@ -281,15 +296,16 @@ def _slice_ardor(request: dict, final_path: str, temp_path: str, progress, log, 
         progress("export", 1.0)
     except MeshIngestError as exc:
         code = "surface_inconsistent" if isinstance(exc, SurfaceInconsistentError) else "model_refused"
-        return refuse(code, EXIT_REFUSED, str(exc), diagnostic=getattr(exc, "diagnostic", None))
+        return refuse(code, EXIT_REFUSED, str(exc), diagnostic=getattr(exc, "diagnostic", None), **_error_extra(exc))
     except Exception as exc:  # plantage : code 1, trace sur la sortie d'erreur, jamais un G-code incomplet
         with contextlib.suppress(FileNotFoundError):
             os.remove(temp_path)
         traceback.print_exc(file=log)
-        return refuse("error", EXIT_ERROR, f"{type(exc).__name__} : {exc}")
+        return refuse("error", EXIT_ERROR, f"{type(exc).__name__} : {exc}", **_error_extra(exc))
     finally:
         _core_progress.end()   # R-017 : jamais de rappel vers `log`, qui va etre ferme
         _core_progress.set_stage_switcher(None)
+        _core_preview.set_tet_mesh_sink(None)
 
     warnings = []
     if result.adjustment_report.unresolved_collisions:

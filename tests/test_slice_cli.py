@@ -3,6 +3,7 @@ Protocole d'appel du tranchage (slice_cli, RULES du depot apex §5 ; contrats C2
 """
 import json
 import os
+import re
 import types
 
 import pytest
@@ -149,6 +150,7 @@ def test_slice_unreadable_model_is_refused_with_exit_3(tmp_path, capsys):
     assert slice_cli.slice_main(["--request", str(request)]) == 3
     result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert result["status"] in ("model_refused", "surface_inconsistent") and result["message"]
+    assert re.fullmatch(r"[A-Z]{3}\.[A-Z]\.[0-9]\.[0-9]", result["error_code"])   # docs/erreurs/ : code de l'erreur
     assert not [f for f in os.listdir(tmp_path) if f.endswith((".gcode", ".part"))]
 
 

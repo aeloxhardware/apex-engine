@@ -24,6 +24,7 @@ import numpy as np
 import trimesh
 from scipy.spatial import cKDTree
 
+from core import progress as _progress
 from core.mesh_types import Layer, ScalarField, TetMesh
 from element_ardor import step5e_surface_levels as s5e
 from element_ardor.step5e_surface_levels import SurfaceLevelParams
@@ -62,6 +63,9 @@ class PlanarSectionReport:
     surface_dropped: int = 0
 
 
+_HEIGHTS_PER_CALL = 16   # hauteurs de section par appel de `mesh_multiplane` (une mesure d'avancement par lot)
+
+
 def _densify(loop: np.ndarray, step: float) -> np.ndarray:
     seg = np.diff(loop, axis=0)
     n = np.maximum(1, np.ceil(np.linalg.norm(seg, axis=1) / step).astype(int))
@@ -85,6 +89,7 @@ def _planar_loops(layers: list[Layer], tet_mesh: TetMesh, scalar: ScalarField, p
     vertical = g @ _UP > np.cos(np.radians(params.angle_tol_deg))
     out = {}
     for k, layer in enumerate(layers):
+        _progress.report(k, len(layers))                      # R-017 : couches deja examinees
         if not layer.contour_3d or layer.isovalue is None:
             continue
         cut = np.flatnonzero((lo <= layer.isovalue) & (layer.isovalue <= hi))
@@ -157,9 +162,11 @@ def _match(loop: np.ndarray, candidates: list[np.ndarray], dense: list[np.ndarra
 def run(layers: list[Layer], mesh_data, tet_mesh: TetMesh, scalar_field: ScalarField,
         params: PlanarSectionParams = PlanarSectionParams()) -> tuple[list[Layer], PlanarSectionReport]:
     report = PlanarSectionReport()
-    layers, replaced = _run_planar(layers, mesh_data, tet_mesh, scalar_field, params, report)
+    with _progress.phase(0.0, 0.5 if params.surface_levels is not None else 1.0):
+        layers, replaced = _run_planar(layers, mesh_data, tet_mesh, scalar_field, params, report)
     if params.surface_levels is not None:
-        layers, surface = s5e.run(layers, mesh_data, tet_mesh, scalar_field, replaced, params.surface_levels)
+        with _progress.phase(0.5, 1.0):
+            layers, surface = s5e.run(layers, mesh_data, tet_mesh, scalar_field, replaced, params.surface_levels)
         report.surface_loops, report.surface_replaced = surface.loops, surface.replaced
         report.surface_added, report.surface_dropped = surface.added, surface.dropped
     return layers, report
@@ -167,7 +174,8 @@ def run(layers: list[Layer], mesh_data, tet_mesh: TetMesh, scalar_field: ScalarF
 
 def _run_planar(layers, mesh_data, tet_mesh, scalar_field, params, report) -> tuple[list[Layer], set]:
     """Etape 5d proprement dite : (couches, boucles (k, j) remplacees par leur section plane)."""
-    planar = _planar_loops(layers, tet_mesh, scalar_field, params)
+    with _progress.phase(0.0, 0.2):
+        planar = _planar_loops(layers, tet_mesh, scalar_field, params)
     report.planar_layers = len({k for k, _j in planar})
     replaced = set()
     if not planar:
@@ -175,14 +183,23 @@ def _run_planar(layers, mesh_data, tet_mesh, scalar_field, params, report) -> tu
     mesh = trimesh.Trimesh(np.asarray(mesh_data.vertices), np.asarray(mesh_data.faces), process=False)
     key = {kj: round(z, 4) for kj, z in planar.items()}
     heights = sorted(set(key.values()))
-    lines, transforms, _faces = trimesh.intersections.mesh_multiplane(mesh, [0.0, 0.0, 0.0], _UP, np.asarray(heights))
+    lines, transforms = [], []
+    for start in range(0, len(heights), _HEIGHTS_PER_CALL):  # R-017 : la barre avance a chaque lot de hauteurs
+        _progress.report(start, len(heights), span=(0.2, 0.5))
+        part_lines, part_transforms, _faces = trimesh.intersections.mesh_multiplane(
+            mesh, [0.0, 0.0, 0.0], _UP, np.asarray(heights[start:start + _HEIGHTS_PER_CALL]))
+        lines.extend(part_lines)
+        transforms.extend(part_transforms)
     sections = {}
-    for h, segs, transform in zip(heights, lines, transforms):
+    for done, (h, segs, transform) in enumerate(zip(heights, lines, transforms)):
+        _progress.report(done, len(heights), span=(0.5, 0.65))
         loops = _closed_loops(segs, transform, params.close_tol)
         dense = [_densify(q, params.sample_step) for q in loops]
         sections[h] = (loops, dense, [cKDTree(q[:, :2]) for q in dense])
     out = list(layers)
-    for k in sorted({k for k, _j in planar}):
+    targets = sorted({k for k, _j in planar})
+    for done, k in enumerate(targets):
+        _progress.report(done, len(targets), span=(0.65, 1.0))
         contours = list(layers[k].contour_3d)
         for j, loop in enumerate(contours):
             if (k, j) not in planar:

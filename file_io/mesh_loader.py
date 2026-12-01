@@ -16,6 +16,8 @@ import re
 import numpy as np
 import trimesh
 
+from core.errors import ApexFileNotFoundError
+
 METERS_TO_MILLIMETERS = 1000.0
 
 # Le corps de la tete s'etend selon +Y DANS LE FICHIER (axe long mesure :
@@ -101,5 +103,5 @@ def load_toolhead_by_id(toolhead_id: str) -> trimesh.Trimesh:
     """`load_toolhead_mesh` pour le modele designe par son identifiant ; `FileNotFoundError` s'il manque."""
     path = toolhead_path(toolhead_id)
     if not os.path.isfile(path):
-        raise FileNotFoundError(f"modele de tete inconnu : {toolhead_id!r} ({path})")
+        raise ApexFileNotFoundError(f"modele de tete inconnu : {toolhead_id!r} ({path})", code="RIG.T.1.1")
     return load_toolhead_mesh(path)

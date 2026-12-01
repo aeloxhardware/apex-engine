@@ -222,7 +222,8 @@ def _tetrahedralize(
     if not mesh.is_watertight:
         raise MeshIngestError(
             "Impossible de tetraedriser un mesh non etanche apres reparation. "
-            "Verifiez la geometrie source."
+            "Verifiez la geometrie source.",
+            code="LOD.S.1.1",
         )
     opts = _TetOptions(resolution, near_platform_margin, platform_z, junction_zones, junction_refinement_resolution)
     attempts: list[tuple[str, trimesh.Trimesh, Optional[float]]] = [("tel quel", mesh, near_platform_resolution)]
@@ -249,7 +250,8 @@ def _tetrahedralize(
     raise MeshIngestError(
         f"Le maillage contient des auto-intersections (ou un autre defaut) que "
         f"TetGen refuse ou sur lequel il plante, et que la reparation "
-        f"automatique n'a pas suffi a corriger : {last_error}.{hint}"
+        f"automatique n'a pas suffi a corriger : {last_error}.{hint}",
+        code="LOD.S.3.2",
     )
 
 
@@ -354,7 +356,7 @@ def _repair_and_tetrahedralize(
             errors.append(f"{label} + Y : maillage tetraedrique inexploitable ({problem})")
             continue
         return candidate, tm, f"{label} + TetGen sans point de Steiner en surface"
-    raise MeshIngestError("surface irreparable : " + " | ".join(errors))
+    raise MeshIngestError("surface irreparable : " + " | ".join(errors), code="LOD.S.1.3")
 
 
 def run(
@@ -391,7 +393,7 @@ def run(
             print("[step1] TetraNet : zones de jonction non prises en charge, retour a TetGen")
         elif not tetranet_available():   # jamais de repli silencieux : TetGen en Python est un autre resultat, 10x plus lent
             raise MeshIngestError("TetraNet demande, mais le noyau natif est absent ou ne le contient pas : "
-                                  "reconstruire avec scripts/build_cpp.py, ou choisir mesher='tetgen'.")
+                                  "reconstruire avec scripts/build_cpp.py, ou choisir mesher='tetgen'.", code="NET.N.1.1")
         else:
             if near_platform_resolution is not None:
                 print("[step1] TetraNet : raffinement pres du plateau pas encore porte, ignore")

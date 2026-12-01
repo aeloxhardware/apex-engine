@@ -27,27 +27,33 @@ struct Solved {
 
 // Equivalent de `solve` du Python : direct sous le seuil, CG diagonal sinon,
 // avec UN repli a max(20000, 10 * maxiter) iterations.
+// `lo`..`hi` : part de la progression d'ensemble occupee par cette resolution.
 Solved solve(const SparsityPattern& pattern, const std::vector<double>& data,
-             std::int64_t node_count, const std::vector<double>& b, const HeatParams& p) {
+             std::int64_t node_count, const std::vector<double>& b, const HeatParams& p,
+             double lo, double hi) {
     Solved out;
+    ProgressFn step;
+    if (p.progress) step = [&p, lo, hi](double f) { p.progress(lo + (hi - lo) * f); };
     if (node_count < p.direct_threshold) {
         SolveResult r = solve_linear_system(pattern.indptr.data(), pattern.indices.data(),
                                             data.data(), node_count, b.data(),
                                             SolverKind::Direct, p.tolerance, p.max_iterations,
                                             nullptr);
         out.ok = r.converged;
+        if (p.progress && out.ok) p.progress(hi);
         out.x = std::move(r.values);
         return out;
     }
     SolveResult r = solve_linear_system(pattern.indptr.data(), pattern.indices.data(),
                                         data.data(), node_count, b.data(), SolverKind::Iterative,
-                                        p.tolerance, p.max_iterations, nullptr);
+                                        p.tolerance, p.max_iterations, nullptr, step);
     if (!r.converged) {
         r = solve_linear_system(pattern.indptr.data(), pattern.indices.data(), data.data(),
                                 node_count, b.data(), SolverKind::Iterative, p.tolerance,
-                                std::max(20000, 10 * p.max_iterations), nullptr);
+                                std::max(20000, 10 * p.max_iterations), nullptr, step);
     }
     out.ok = r.converged;
+    if (p.progress && out.ok) p.progress(hi);
     out.x = std::move(r.values);
     return out;
 }
@@ -107,7 +113,8 @@ HeatResult heat_method_distance(const double* tet_vertices, const std::int64_t* 
         source[static_cast<std::size_t>(source_nodes[i])] = 1.0;
         is_source[static_cast<std::size_t>(source_nodes[i])] = 1;
     }
-    Solved u = solve(pattern, A, node_count, source, p);
+    if (p.progress) p.progress(0.05);
+    Solved u = solve(pattern, A, node_count, source, p, 0.05, 0.45);
     if (!u.ok) return result;
 
     // Flux normalise par tetraedre.
@@ -173,6 +180,8 @@ HeatResult heat_method_distance(const double* tet_vertices, const std::int64_t* 
         }
     }
 
+    if (p.progress) p.progress(0.5);
+
     // (L + ancrage sur la source) phi = rhs
     std::vector<double> B = L;
     for (std::size_t row = 0; row < N; ++row) {
@@ -183,7 +192,7 @@ HeatResult heat_method_distance(const double* tet_vertices, const std::int64_t* 
             }
         }
     }
-    Solved phi = solve(pattern, B, node_count, rhs, p);
+    Solved phi = solve(pattern, B, node_count, rhs, p, 0.5, 1.0);
     if (!phi.ok) return result;
 
     double mean_all = 0.0, mean_src = 0.0, min_src = std::numeric_limits<double>::infinity();

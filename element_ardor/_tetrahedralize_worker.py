@@ -95,6 +95,7 @@ def _run(input_path: str, output_path: str) -> None:
             "ok": False,
             "error": str(exc),
             "error_type": type(exc).__name__,
+            "error_code": getattr(exc, "code", None),
         }
 
     with open(output_path, "wb") as f:

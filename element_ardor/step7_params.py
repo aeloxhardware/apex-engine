@@ -9,10 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 from core.mesh_types import RotationAxisSpec
+from core.errors import ApexError
 
 
-class SchedulingError(Exception):
+class SchedulingError(ApexError):
     """Levee si le planning ne peut pas etre construit (donnees incoherentes)."""
+
+    code = "QUE.O.1.1"
 
 
 @dataclass

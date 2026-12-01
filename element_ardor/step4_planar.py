@@ -281,10 +281,11 @@ def tilt_weight(inputs: FieldInputs, params: PlanarParams, up: np.ndarray, need=
     return w
 
 
-def blend(inputs: FieldInputs, values: np.ndarray, params: PlanarParams, solver_params):
+def blend(inputs: FieldInputs, values: np.ndarray, params: PlanarParams, solver_params, on_progress=None):
     """(champ, champ d'impression, niveaux) : champ reintegre a partir de la direction melangee, `values` etant le
     champ de la chaleur (par noeud). Le champ d'impression est celui d'avant les couches conformes (il donne l'axe de
-    la tete) ; None sans couches conformes. Niveaux : `step4_conform.offset` (vide sans couches conformes)."""
+    la tete) ; None sans couches conformes. Niveaux : `step4_conform.offset` (vide sans couches conformes). `on_progress(f)` : avancement reel, f dans [0, 1] (direction 0-10 %, integration
+    10-60 % ou 10-100 % sans couches conformes, decalage conforme 60-100 %)."""
     from element_ardor import step4_field_solver as s4
     up = np.asarray(solver_params.up_vector if solver_params.up_vector is not None else [0.0, 0.0, 1.0], float)
     up = up / np.linalg.norm(up)
@@ -292,12 +293,16 @@ def blend(inputs: FieldInputs, values: np.ndarray, params: PlanarParams, solver_
     grad = s4._compute_per_tet_gradient(tm, inputs.shape_gradients, values)
     norm = np.linalg.norm(grad, axis=1)
     heat = np.where(norm[:, None] > 1e-12, grad / np.maximum(norm, 1e-12)[:, None], up[None, :])
+    if on_progress is not None:
+        on_progress(0.02)
     if params.lean_deg > 0.0:
         need, sup, bridges = _tilt_geometry(inputs, params, up)
         w = tilt_weight(inputs, params, up, np.vstack([need, bridges]))
         heat = _lean(tm, (need, bridges, sup), heat, w, params, up)
     else:
         w = tilt_weight(inputs, params, up)
+    if on_progress is not None:
+        on_progress(0.08)                    # R-017 : poids d'inclinaison (surplombs et appuis)
     flow = (1.0 - w)[:, None] * up[None, :] + w[:, None] * heat
     fn = np.linalg.norm(flow, axis=1)
     flow = np.where(fn[:, None] > 1e-9, flow / np.maximum(fn, 1e-9)[:, None], up[None, :])
@@ -307,6 +312,8 @@ def blend(inputs: FieldInputs, values: np.ndarray, params: PlanarParams, solver_
         # meme projection que le flux de la chaleur : le gradient du champ obtenu n'est pas exactement dans le
         # demi-plan atteignable par la tete (C impose par la position), la direction melangee y est ramenee
         flow, _changed = s4._project_to_reachable_radial_tilt(tm, flow, solver_params.radial_tilt_origin, up)
+    if on_progress is not None:
+        on_progress(0.1)                     # R-017 : direction melangee (poids, lissage, projection) prete
     L = s4._assemble_stiffness_matrix(tm, inputs.shape_gradients, inputs.volumes)
     rhs = s4._assemble_divergence_rhs(tm, inputs.shape_gradients, inputs.volumes, flow)
     # Ancrage : chaque noeud du plateau a sa HAUTEUR au-dessus du plateau, pas 0. Les faces de contact comprennent les
@@ -319,11 +326,13 @@ def blend(inputs: FieldInputs, values: np.ndarray, params: PlanarParams, solver_
     anchor = np.zeros(tm.node_count)
     anchor[pn] = solver_params.platform_anchor_weight
     A = (L + sp.diags(anchor, format="csr")).tocsr()
-    phi = _solve(A, rhs + anchor * target, solver_params, values)
+    end_solve = 1.0 if params.conform is None else 0.6
+    phi = _solve(A, rhs + anchor * target, solver_params, values, s4._span(on_progress, 0.1, end_solve))
     if params.conform is None:
         return _place_unanchored(tm, pn, phi, up), None, np.zeros(0)
     from element_ardor import step4_conform
-    shaped, levels = step4_conform.offset(inputs, phi, params.conform, solver_params, up)
+    shaped, levels = step4_conform.offset(inputs, phi, params.conform, solver_params, up,
+                                          s4._span(on_progress, 0.6, 1.0))
     return _place_unanchored(tm, pn, shaped, up), _place_unanchored(tm, pn, phi, up), levels
 
 
@@ -372,7 +381,7 @@ def _smooth_directions(tm: TetMesh, flow: np.ndarray, w: np.ndarray, volumes: np
     return out
 
 
-def _solve(A: sp.csr_matrix, b: np.ndarray, solver_params, guess: np.ndarray) -> np.ndarray:
+def _solve(A: sp.csr_matrix, b: np.ndarray, solver_params, guess: np.ndarray, on_progress=None) -> np.ndarray:
     """A.phi = b : noyau natif (`solve_linear_system`, direct sous `direct_solve_node_threshold` noeuds, sinon gradient
     conjugue) quand il est actif ; repli sur le solveur Python s'il est absent ou ne converge pas."""
     from core import _cpp
@@ -384,10 +393,11 @@ def _solve(A: sp.csr_matrix, b: np.ndarray, solver_params, guess: np.ndarray) ->
             np.ascontiguousarray(A.indptr, dtype=np.int32), np.ascontiguousarray(A.indices, dtype=np.int32),
             np.ascontiguousarray(A.data, dtype=np.float64), np.ascontiguousarray(b, dtype=np.float64),
             A.shape[0] < solver_params.direct_solve_node_threshold, float(solver_params.convergence_tolerance),
-            int(solver_params.max_solver_iterations), np.ascontiguousarray(guess, dtype=np.float64))
+            int(solver_params.max_solver_iterations), np.ascontiguousarray(guess, dtype=np.float64),
+            *s4._native_progress_args(_cpp.module().solve_linear_system, on_progress))
         if info.get("converged", False):
             return np.asarray(values, dtype=np.float64)
-    return s4._solve_linear_system(A, b, solver_params, initial_guess=guess)
+    return s4._solve_linear_system(A, b, solver_params, initial_guess=guess, on_progress=on_progress)
 
 
 def _place_unanchored(tm: TetMesh, platform_nodes: np.ndarray, phi: np.ndarray, up: np.ndarray) -> np.ndarray:

@@ -78,7 +78,8 @@ def _find_guaranteed_interior_point(
     if shell.faces.shape[0] == 0 or shell.bounds is None:
         raise MeshIngestError(
             f"{context_label} : coque vide ou degeneree, impossible d'y "
-            "chercher un point interieur."
+            "chercher un point interieur.",
+            code="TET.G.2.3",
         )
 
     if shell.contains([fallback_point])[0]:
@@ -95,7 +96,8 @@ def _find_guaranteed_interior_point(
         f"{context_label} : impossible de trouver un point garanti a "
         f"l'interieur apres {_INTERIOR_POINT_MAX_SAMPLES} essais "
         "d'echantillonnage volumique (coque quasi degeneree - ratio "
-        "volume/bounding-box extremement faible)."
+        "volume/bounding-box extremement faible).",
+        code="TET.G.2.1",
     )
 
 
@@ -381,7 +383,8 @@ def _find_rest_seed_outside_junction_zones(
             "jonction : meme le sommet du mesh le plus eloigne "
             f"(distance={min_dists[best_idx]:.2f}mm au bord de la zone la plus "
             "proche) reste a l'interieur d'une zone - les zones de jonction "
-            "couvrent la quasi-totalite du volume sur ce modele."
+            "couvrent la quasi-totalite du volume sur ce modele.",
+            code="TET.G.2.4",
         )
 
     surface_point = vertices[best_idx]
@@ -394,5 +397,6 @@ def _find_rest_seed_outside_junction_zones(
         "Impossible de pousser le seed 'rest' (sommet le plus eloigne des "
         "zones de jonction) a l'interieur du mesh sans re-tomber dans une "
         "zone de jonction - geometrie non convexe non couverte par cette "
-        "heuristique."
+        "heuristique.",
+        code="TET.G.2.5",
     )

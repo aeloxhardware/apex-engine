@@ -14,6 +14,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace apex {
@@ -27,6 +28,9 @@ struct HeatParams {
     bool project_reachable = false;
     double origin[3] = {0, 0, 0};       // radial_tilt_origin
     double up[3] = {0, 0, 1};
+    // Avancement REEL de l'ensemble (0..1, croissant) : assemblage 0-5 %, diffusion 5-45 % (convergence du CG),
+    // flux et second membre 45-50 %, Poisson 50-100 % (convergence du CG). Vide = aucun rappel.
+    std::function<void(double)> progress;
 };
 
 struct HeatResult {

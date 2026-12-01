@@ -35,11 +35,19 @@ entre-temps), et commence ses messages de commit par le numéro complet. **Copie
 niveaux à monter et règle des conflits : `apex/integration/RULES.md`, §9. Le détail des
 changements du moteur reste dans le DT et les limites numérotées de ce fichier.
 
+**LE DERNIER NUMÉRO (BUILDS) EST LE NIVEAU PAR DÉFAUT (décision de l'utilisateur, 2026-11-29).** Le
+dernier nombre du numéro (Builds) est incrémenté à la fin de **CHAQUE message** (chaque réponse de
+l'IA, quel que soit son contenu), et c'est **le nombre monté par défaut quand il n'y a rien d'autre à
+monter** : une question, une lecture, une recherche ou une simple explication ne montent que Builds,
+jamais Correctif. Correctif et les niveaux plus hauts ne sont montés que si le changement le justifie
+(défaut corrigé, fonction ajoutée…) ; Builds est alors incrémenté aussi. Builds ne repart qu'à une
+nouvelle version compilée rendue publique.
+
 **VERSIONNER À CHAQUE MESSAGE ET À CHAQUE FIN DE TÂCHE (décision de l'utilisateur, 2026-11-18, règle
-absolue).** (1) **Chaque message envoyé par l'utilisateur** qui aboutit à un travail, aussi petit soit-il
+absolue, amendée le 2026-11-29).** (1) **Chaque message envoyé par l'utilisateur** qui aboutit à un travail, aussi petit soit-il
 (même une simple demande de lecture suivie d'un complément), cause **un changement de version**.
 (2) **Chaque fin de tâche de l'IA** (la génération est terminée et l'IA va s'arrêter) **augmente au
-moins le dernier niveau** du numéro (Correctif), et les niveaux plus hauts si le changement le
+moins le dernier niveau, Builds** (et non plus Correctif, voir la règle ci-dessus), et les niveaux plus hauts si le changement le
 justifie. Avant de rendre la main, la session : monte le numéro, met à jour `config/APEX_VERSION`,
 `apex/VERSION` et `apex/VERSIONS.md`, puis l'écrit dans sa réponse finale. Une session qui s'arrête
 sans avoir versionné a mal terminé son travail : elle doit le faire avant de répondre, jamais après
@@ -220,6 +228,7 @@ le raisonnement s'est enlisé six fois.
 | Idée réservée (sélection manuelle des parties), à ne pas implémenter | `docs/IDEE_RESERVEE_SELECTION_MANUELLE.md` |
 | Convention de rédaction du Dev Tracker (`DT.md`) | `docs/DEV_TRACKER_CONVENTION.md` |
 | Historique des correctifs | `FIXED.md` ; journaux de session : `docs/journal/` |
+| Codes d'erreur `PPP.Z.L.N` (registre, arborescence complète, toutes les combinaisons ; classe `ApexError` dans `core/errors.py`) | `docs/erreurs/ARBRE.md`, source `docs/erreurs/registre.txt`, générateur `scripts/gen_error_codes.py` |
 | Options d'exécution (natif, GPU, TetGen, fils), état de run | `core/runtime.py` |
 | Profils de machine et de tête (données) | `res/machines/`, `res/3d/toolheads/` |
 | Règle du commutateur natif et date de fin du Python | `docs/NATIF_ET_PYTHON.md` |

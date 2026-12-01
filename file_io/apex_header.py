@@ -22,6 +22,8 @@ import json
 import zlib
 from typing import Optional
 
+from core.errors import ApexRuntimeError
+
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 except ImportError:  # pragma: no cover - environnement sans le paquet
@@ -243,7 +245,7 @@ def _derived_nonce(tag: bytes, content: bytes) -> bytes:
 def apex_encrypt(plain: str, nonce1: Optional[bytes] = None, nonce2: Optional[bytes] = None, trace: Optional[dict] = None) -> str:
     """Chiffre un texte au format Apex v1 (base64). Sans nonces, ils sont derives du contenu."""
     if AESGCM is None:
-        raise RuntimeError("le paquet `cryptography` est requis pour chiffrer l'en-tete Apex")
+        raise ApexRuntimeError("le paquet `cryptography` est requis pour chiffrer l'en-tete Apex", code="EXP.H.1.1")
     digits = _great_encode(plain.encode("utf-8"))
     comp = zlib.compressobj(9, zlib.DEFLATED, -15)
     deflated = comp.compress(digits) + comp.flush()
@@ -262,7 +264,7 @@ def apex_encrypt(plain: str, nonce1: Optional[bytes] = None, nonce2: Optional[by
 
 def apex_decrypt(encoded: str) -> str:
     if AESGCM is None:
-        raise RuntimeError("le paquet `cryptography` est requis pour dechiffrer l'en-tete Apex")
+        raise ApexRuntimeError("le paquet `cryptography` est requis pour dechiffrer l'en-tete Apex", code="EXP.H.1.1")
     data = base64.b64decode(encoded.strip())
     if data[:4] != MAGIC:
         raise ValueError("Format Apex : signature absente.")
