@@ -258,6 +258,7 @@ struct SkinParams {
     bool proxy_loop{true};
     bool latest_band{false};
     double conform_clearance{1.5};
+    std::optional<double> contact_deg{60.0};
 };
 
 struct SkinProjectionParams {

@@ -67,3 +67,4 @@ Les numéros sont ceux cités partout dans le code (`limite #NN`). Mesures chiff
 | [96](096.md) | Calage des couches universel : champ exact sous les surfaces rendues parallèles et propres, étendue jugée contre l'épaisseur de couche, plafonds plats calés (Benchy basse résolution, 2026-11-27) |
 | [97](097.md) | Machine XYZAB (tête A puis B, plateau en Y) : profil, G-code du pivot écrit en parallèle, enveloppe de tête, borne de hauteur à deux axes, appui le long de l'axe de la buse, éventail sous les ponts (2026-11-28) |
 | [98](098.md) | Machine XYZAB : deux jeux d'angles pour une même direction de buse, demi-tours de tête dans le G-code (pivot jusqu'à 40 mm sous le plateau), un seul jeu continu (2026-11-29, contrat 15) |
+| [99](099.md) | Lissage non planaire sur la XYZAB : tête des passes verticale jusqu'à 60° (comme Aeolis), toit lissé quand l'éventail le rend non parallèle, partition 151 → 95 s, actif par défaut dans l'interface (2026-12-02, contrat 16) |

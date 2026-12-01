@@ -116,14 +116,27 @@ def _near_ceilings(md, nodes: np.ndarray, up: np.ndarray, params: ConformParams)
     return np.isfinite(dist)
 
 
-def wide_patch_points(mesh_data, up: np.ndarray, params: ConformParams) -> np.ndarray:
-    """Points (echantillonnes a `sample_spacing`) des surfaces que les couches conformes rendent paralleles."""
+def wide_patch_points(mesh_data, up: np.ndarray, params: ConformParams, field=None,
+                      tolerance: float = np.inf) -> np.ndarray:
+    """Points (echantillonnes a `sample_spacing`) des surfaces que les couches conformes rendent paralleles. Avec
+    `field` (tet_mesh, valeurs par noeud) : seulement les morceaux ou ce champ est vraiment constant (etendue p5-p95
+    <= `tolerance`). Sous l'eventail (`PlanarParams.lean_deg`), le toit du Benchy garde 3,4 mm d'etendue : il n'est
+    pas parallele aux couches et doit etre lisse, pas evite (limite #99)."""
     from element_ardor.step4_planar import _sample_faces
     vertices, faces = np.asarray(mesh_data.vertices, dtype=float), np.asarray(mesh_data.faces)
-    idx, _label = _face_patches(vertices, faces, np.asarray(mesh_data.face_normals, dtype=float), None, up, params)
+    idx, label = _face_patches(vertices, faces, np.asarray(mesh_data.face_normals, dtype=float), None, up, params)
     if not len(idx):
         return np.zeros((0, 3))
-    return _sample_faces(vertices, faces[idx], params.sample_spacing)[0]
+    pts, owner = _sample_faces(vertices, faces[idx], params.sample_spacing)
+    if field is None:
+        return pts
+    patch = label[owner]
+    keep = np.zeros(len(pts), dtype=bool)
+    for j in np.unique(patch):
+        own = np.flatnonzero(patch == j)
+        low, high = np.percentile(_field_at(pts[own[::max(1, len(own) // _LEVEL_SAMPLES)]], *field), [5, 95])
+        keep[own] = high - low <= tolerance
+    return pts[keep]
 
 
 def offset(inputs, phi: np.ndarray, params: ConformParams, solver_params, up: np.ndarray

@@ -284,8 +284,9 @@ class PipelineParams:
     # la position (limites #59, #64 ; mesure sur les 4 modeles). Sans effet si C est libre.
     reachable_tilt_from_machine: bool = True
     # Lissage non-planaire (voie chaleur) : `None` = desactive (defaut). Zones accessibles, creusement du corps sous
-    # la peau, trajectoires de surface et ordre (element_ardor/skin/, chantier du 2026-10-28). Non mesure sur les quatre
-    # modeles : ne jamais l'activer par defaut sans mesure.
+    # la peau, trajectoires de surface et ordre (element_ardor/skin/, chantier du 2026-10-28). Mesure sur les quatre
+    # modeles et le Benchy (XYZAB, limite #99 : 0 collision non resolue, tranchage x2 a x5,4) ; l'interface l'envoie
+    # par defaut depuis le 2026-12-02, le moteur seul (bibliotheque, tests) reste sans lissage.
     skin: Optional[skin_chain.SkinParams] = None
     # Coque ramenee sur la surface d'origine (step5c, R-030 point 8, palliatif PAL-006 de la limite #86) : ACTIVE par
     # defaut depuis le contrat 4 (2026-11-17 : contours de death p99 0,294 -> 0,017 mm avec TetraNet, 0,032 -> 0,001

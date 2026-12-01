@@ -97,6 +97,17 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
   un fichier Aeolis sur la nouvelle machine.
 - [ ] Observé : le nombre de points de trajectoire diffère entre natif et Python (l_shape, Aetheris-4 : 18 197 contre
   22 380), dans l'arbre de travail qui contient les changements non commités d'une autre session.
+- [x] **Capture du 2026-12-01 (lissage « perdu », limite #99, contrat 16)** : sur la XYZAB, le lissage ne couvrait que
+  515 mm² (tête des passes couchée sur la normale : collisions avec la pièce et le plateau) et évitait le toit, que
+  l'éventail coupe en anneaux. Tête des passes verticale jusqu'à 60° de pente (`skin.contact_deg`, comme Aeolis), toit
+  lissé quand il n'est pas parallèle aux couches : 1 423 mm² ; partition 151 → 95 s. Quatre modèles et Benchy : 0
+  collision non résolue, tranchage ×2 à ×5,4. Interrupteur « Lissage non planaire » actif par défaut dans l'interface.
+- [ ] Toit de la XYZAB en anneaux SANS lissage (voûte de l'éventail sous une dalle de 2 mm) : calage par le champ essayé
+  et écarté (10,7 % de tétraèdres inversés) ; avec le lissage, couvert par les passes.
+- [ ] Lissage : une zone touchée à la vérification finale est retirée en entier (Benchy : arrière du bastingage, 3
+  points) ; la rogner localement.
+- [ ] Lissage : temps (Benchy 53 → 289 s) ; partition (95 s) et tracé des passes (P4) en Python.
+- [ ] Lissage : matière sans appui (étape 9b) non mesurée avec la XYZAB.
 
 ## 2026-11-24 — Element Ardor : défauts de texture du Benchy lissé (limite #90)
 - [x] Creusement (P3) : contour d'origine gardé loin de la peau (parois sans lissage : p99 0,181 → 0,105 mm).

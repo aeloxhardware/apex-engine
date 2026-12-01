@@ -48,6 +48,7 @@ import numpy as np
 
 from core import progress as _progress  # noqa: E402
 from element_ardor.skin._memory import check_memory  # noqa: E402
+from element_ardor.skin.zones import tool_directions  # noqa: E402
 from element_ardor.step8_machine_toolpath import Step8Params, _RawPoint, _resolve_all_axis_angles_coupled  # noqa: E402
 from element_ardor.step8_machine_toolpath import _resolve_axis_angles  # noqa: E402
 from element_ardor.step9_collision_sim import (  # noqa: E402
@@ -217,6 +218,7 @@ class CheckOptions:
     exclude: tuple = ()
     feed: float = 25.0
     log: bool = False
+    contact_deg: float | None = None     # axe de la tete des passes (`zones.tool_directions`)
 
 
 _DENSIFY = 0.25     # pas de densification de la matiere imprimee (erreur <= _DENSIFY / 2)
@@ -258,7 +260,7 @@ def _skin_sequence(body, skin, paths, exclude, log):
     return monotone, zones, sequence
 
 
-def _skin_head_angles(zones, paths, machine, tolerance, feed, log):
+def _skin_head_angles(zones, paths, machine, tolerance, feed, log, contact_deg=None):
     """2. angles de tete (cinematique reelle, axes coordonnes) et plan d'avance. Retourne `(skin_angles, over_tol)`."""
     step8 = Step8Params()
     t0 = time.time()
@@ -268,7 +270,7 @@ def _skin_head_angles(zones, paths, machine, tolerance, feed, log):
         per_path_a, per_path_e = [], []
         e["feed_factor"], e["time_nominal"], e["time_real"] = [], 0.0, 0.0
         for p, n in zip(e["paths"], e["normals"]):
-            a, err = head_angles(p, n, machine, step8)          # angles EXACTS (axes coordonnes)
+            a, err = head_angles(p, tool_directions(n, contact_deg), machine, step8)   # angles EXACTS
             tn, tr, factor = feed_plan(p, a, machine, feed)
             e["feed_factor"].append(factor)
             e["time_nominal"] += tn
@@ -422,7 +424,7 @@ def order_and_check(body, skin, paths, machine, sim, offset, options: CheckOptio
     tolerance, plate_r, exclude, feed, log = o.tolerance, o.plate_r, o.exclude, o.feed, o.log
     t_all = time.time()
     monotone, zones, sequence = _skin_sequence(body, skin, paths, exclude, log)
-    skin_angles, over_tol = _skin_head_angles(zones, paths, machine, tolerance, feed, log)
+    skin_angles, over_tol = _skin_head_angles(zones, paths, machine, tolerance, feed, log, o.contact_deg)
 
     # --- 3. collisions avec la vraie tete -----------------------------------------
     reach = sim.safety_margin + machine.nozzle_diameter / 2

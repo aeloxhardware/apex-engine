@@ -61,6 +61,10 @@ class SkinParams:
     # Faces a moins de ceci (mm) d'une grande surface deja conforme (`SkinInputs.conform`) : jamais lissees. Le toit du
     # Benchy en couches conformes recevait sinon un liseré de peau irregulier sur son bord arrondi (2026-11-25).
     conform_clearance: float = 1.5
+    # deg : axe de la tete des passes, verticale tant que la face penche de moins de cela (`zones.tool_directions`,
+    # comme Aeolis) ; None : selon la normale de la face (avant le 2026-12-01). Benchy XYZAB, surface lissable :
+    # normale 515 mm2, 45 deg 850, 60 deg 1 026, toujours verticale 1 155 (limite #99)
+    contact_deg: Optional[float] = 60.0
 
 
 @dataclass
@@ -128,14 +132,15 @@ class _SkinRun:
         propre, les vraies trajectoires sont tracees et controlees, et la boucle continue sur elles s'il le faut.
         Rend `(skin, traced, p5, clean, tours)`."""
         params = self.params
-        trim, retime, cache = [], [], {}
+        trim, retime, cache, radius_cache = [], [], {}, {}
         use_proxy = params.proxy_loop
         skin = traced = p5 = None
-        options = print_order.CheckOptions(tolerance=params.head_tolerance_deg, plate_r=plate_r)
+        options = print_order.CheckOptions(tolerance=params.head_tolerance_deg, plate_r=plate_r,
+                                           contact_deg=params.contact_deg)
         for it in range(1, params.max_iter + 1):
             _progress.report(it - 1, params.max_iter)      # tours termines sur le maximum (la boucle peut finir avant)
             skin = self.timed("P2 partition", zones.partition, z, trim_points=trim, trim_radius=params.trim_radius,
-                              retime=retime, latest_band=params.latest_band)
+                              retime=retime, latest_band=params.latest_band, radius_cache=radius_cache)
             for real in ((False, True) if use_proxy else (True,)):
                 traced = (self.timed("P4 trajectoires", skin_paths.trace, skin,
                                      skin_paths.TraceOptions(pattern=params.pattern, thickness=params.thickness),
@@ -182,7 +187,8 @@ class _SkinRun:
             p5 = self.timed("P5 controle (exhaustif)", print_order.order_and_check, body, skin, traced, machine,
                             full_sim, np.zeros(3),
                             print_order.CheckOptions(tolerance=self.params.head_tolerance_deg, plate_r=plate_r,
-                                                    exclude=tuple(sorted(excluded))))
+                                                    exclude=tuple(sorted(excluded)),
+                                                    contact_deg=self.params.contact_deg))
         return body_layers, body, p5
 
 
@@ -203,7 +209,12 @@ def _conform_clearance(inputs: SkinInputs, params: SkinParams):
     if inputs.conform is None or params.conform_clearance <= 0:
         return None
     from element_ardor.step4_conform import wide_patch_points
-    return wide_patch_points(inputs.mesh_data, np.array([0.0, 0.0, 1.0]), inputs.conform), params.conform_clearance
+    # seuls les morceaux vraiment paralleles aux couches (etendue du champ sous une couche) : un toit que l'eventail
+    # laisse coupe en biais est lisse (limite #99)
+    iso = np.unique([layer.isovalue for layer in inputs.layers])
+    tolerance = float(np.median(np.diff(iso))) if len(iso) > 1 else np.inf
+    return wide_patch_points(inputs.mesh_data, np.array([0.0, 0.0, 1.0]), inputs.conform,
+                             (inputs.tet_mesh, inputs.scalar_field.values), tolerance), params.conform_clearance
 
 
 def run(
@@ -230,7 +241,8 @@ def run(
         z = timed("P2 accessibilite", zones.compute, tet_mesh, scalar_field, isovalues, machine, sim,
                   zones.SkinZoneParams(head_tolerance_deg=params.head_tolerance_deg,
                                        head_sample_spacing=params.head_sample_spacing,
-                                       stair_min_deg=params.stair_min_deg, stair_max_deg=params.stair_max_deg),
+                                       stair_min_deg=params.stair_min_deg, stair_max_deg=params.stair_max_deg,
+                                       contact_deg=params.contact_deg),
                   zones.ZoneSampling(face_sample=params.face_sample, surface=(mesh_data.vertices, mesh_data.faces),
                                      workers=params.workers, clear_of=_conform_clearance(inputs, params)))
     _progress.milestone(_BAR_ACCESS[1])

@@ -1568,6 +1568,17 @@
      "default": 1.5,
      "type": "number"
     },
+    "contact_deg": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": 60.0
+    },
     "exclusion_rounds": {
      "default": 3,
      "type": "integer"
@@ -2212,5 +2223,5 @@
  },
  "title": "Apex engine parameters",
  "type": "object",
- "x-apex-contract": 15
+ "x-apex-contract": 16
 }

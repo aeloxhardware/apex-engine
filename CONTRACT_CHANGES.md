@@ -4,6 +4,16 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Contrat 16 (2026-12-02, alpha-0.2.3.1.13.1.0.281) : le numero passe de 15 a 16 (G-code du lissage change)
+- `skin.contact_deg` (nouveau, 60, null = ancien comportement) : axe de la tete des passes de lissage vertical tant que
+  la face penche de moins de cet angle, sinon penche de l'excedent seulement (limite #99). Les angles des passes et
+  la surface lissee changent (Benchy XYZAB : 515 -> 1 423 mm2 lissables).
+- Le lissage n'evite plus que les grandes surfaces conformes VRAIMENT paralleles aux couches (champ constant a une
+  couche pres) : le toit de la XYZAB, coupe par l'eventail, est lisse.
+- Sans `skin` (null, defaut du moteur) : G-code inchange.
+- Ce que l'interface doit faire : `APEX_CONTRACT_VERSION = 16`, `pnpm schema:sync` ; interrupteur « Lissage non
+  planaire » actif par defaut (fait le 2026-12-02 par la session du moteur, autorisation temporaire de l'utilisateur).
+
 ## Contrat 15 (2026-11-29, alpha-0.2.3.1.11.0.15.222) : le numero passe de 14 a 15 (G-code XYZAB change)
 - Machine XYZAB seule (limite #98) : les angles A et B forment une suite continue, un seul des deux jeux equivalents
   ((A, B) ou (A + 180, 180 - B)) ; avant, la tete faisait des demi-tours entre deux points, pivot jusqu'a 40 mm sous le

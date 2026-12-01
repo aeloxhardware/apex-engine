@@ -217,7 +217,20 @@ def _euclidean_inradius(vertices, faces, step: float = 0.05) -> float:
     return float(tree.query(probes)[0].max())
 
 
-def merge_micro_zones(vertices, faces, areas, zone, zone_moment, last_access, micro_inradius):
+def _inradius(vertices, faces, micro_inradius):
+    """Plus grande distance au bord, mesuree sur la surface. La distance euclidienne au bord la minore : si elle
+    depasse deja le seuil, la zone n'est pas une micro-zone et le calcul geodesique (80 % du temps de la partition)
+    est inutile ; la valeur rendue n'est alors qu'un minorant, comparee seulement a `micro_inradius`."""
+    lower = _euclidean_inradius(vertices, faces)
+    if lower >= micro_inradius:
+        return lower
+    try:
+        return float(ZoneMesh(vertices, faces).distance_to_boundary().max())
+    except Exception:                                          # zone degeneree : traitee comme micro
+        return 0.0
+
+
+def merge_micro_zones(vertices, faces, areas, zone, zone_moment, last_access, micro_inradius, cache=None):
     """Rattache chaque micro-zone (plus grande distance au bord, mesuree sur
     la surface, < micro_inradius : trop etroite pour un cordon de bord et un
     motif) a une zone VOISINE (arete commune) ou la fusion reste imprimable :
@@ -226,7 +239,11 @@ def merge_micro_zones(vertices, faces, areas, zone, zone_moment, last_access, mi
     admissibles : la plus longue frontiere commune. Repete jusqu'a stabilite.
     Rend (zone, moments {z: m}, journal [(z, cible, m_z, m_cible, m, frontiere)],
     restantes {z: "isolee" | "voisines inaccessibles"}) ; les restantes ne
-    sont PAS lissees (decision utilisateur) : c'est a l'appelant de les retirer."""
+    sont PAS lissees (decision utilisateur) : c'est a l'appelant de les retirer. `cache` : {empreinte des triangles
+    d'une zone: rayon}, garde par l'appelant d'un appel a l'autre (la boucle de rognage du lissage repartitionne a
+    chaque tour une surface dont la plupart des zones n'ont pas change)."""
+    import hashlib
+    cache = {} if cache is None else cache
     zone = zone.copy()
     moment = {z: int(m) for z, m in enumerate(zone_moment)}
     e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
@@ -241,17 +258,12 @@ def merge_micro_zones(vertices, faces, areas, zone, zone_moment, last_access, mi
 
     def inradius(z):
         if z not in radius:
-            # la distance euclidienne au bord minore la distance sur la surface : si elle depasse deja le seuil, la
-            # zone n'est pas une micro-zone et le calcul geodesique (80 % du temps de la partition) est inutile.
-            # La valeur rendue n'est alors qu'un minorant, comparee seulement a `micro_inradius`.
-            lower = _euclidean_inradius(vertices, faces[zone == z])
-            if lower >= micro_inradius:
-                radius[z] = lower
-                return lower
-            try:
-                radius[z] = float(ZoneMesh(vertices, faces[zone == z]).distance_to_boundary().max())
-            except Exception:                                  # zone degeneree : traitee comme micro
-                radius[z] = 0.0
+            key = hashlib.blake2b(vertices[faces[zone == z]].tobytes(), digest_size=16).digest()
+            if key in cache:
+                radius[z] = cache[key]
+                return radius[z]
+            radius[z] = _inradius(vertices, faces[zone == z], micro_inradius)
+            cache[key] = radius[z]
         return radius[z]
 
     log = []
@@ -279,7 +291,11 @@ def merge_micro_zones(vertices, faces, areas, zone, zone_moment, last_access, mi
             zone[zone == z] = q
             log.append((z, q, moment[z], moment[q], m, length))
             moment[q] = m
-            radius.pop(q, None)                                # la cible a grandi : rayon a recalculer
+            # la cible a grandi : son rayon ne peut que croitre (tout chemin d'un point de q vers le bord de la
+            # reunion traverse d'abord le bord de q). Deja au seuil, elle le reste : pas de recalcul geodesique
+            # (Benchy XYZAB : 568 calculs, 12 des 17 s de la partition, limite #99). Sous le seuil : a recalculer.
+            if radius.get(q, 0.0) < micro_inradius:
+                radius.pop(q, None)
             changed = True
     remaining = {}
     for z in [z for z in moment if (zone == z).any()]:

@@ -50,6 +50,8 @@ class SkinZoneParams:
     stair_min_deg: Optional[float] = 2.0
     stair_max_deg: Optional[float] = 80.0
     access_cell: float = 0.5                 # pas de la grille de phi de l'accessibilite (mm)
+    # deg : axe de la tete des passes de lissage (`tool_directions`) ; None : selon la normale (avant le 2026-12-01)
+    contact_deg: Optional[float] = None
     group_cell: float = 1.0                  # cellule des groupes de faces evalues ensemble (mm)
 
 
@@ -183,9 +185,29 @@ def _stair_faces(tet_mesh: TetMesh, scalar_field: ScalarField, centers, normals,
     return (angle >= params.stair_min_deg) & (angle <= params.stair_max_deg)
 
 
-def _head_angles(machine: MachineProfile, centers, normals, tri):
-    """Angles de tete (buse vers -n, cinematique reelle) aux centres et ecart tete / normale en degres, pire du centre
-    et des trois sommets (C impose par la position : l'orientation atteignable depend du point)."""
+def tool_directions(normals: np.ndarray, contact_deg: Optional[float]) -> np.ndarray:
+    """Axe de la tete (pointe -> pivot) pour deposer une passe de lissage sur des faces de normales `normals` : la
+    verticale tant que la face penche de moins de `contact_deg`, sinon la verticale penchee vers la normale de
+    l'excedent seulement. Comme Element Aeolis, qui lisse les dessus buse verticale dans la limite de l'angle de la
+    buse : une tete couchee sur la normale balayait la piece et le plateau (Benchy XYZAB : 640 mm2 de dessus du
+    bastingage rejetes pour collision, 2026-12-01, limite #99). None : la normale (ancien comportement)."""
+    n = np.asarray(normals, dtype=float)
+    if contact_deg is None or not len(n):
+        return n
+    up = np.array([0.0, 0.0, 1.0])
+    cos_t = np.clip(n @ up, -1.0, 1.0)
+    theta = np.arccos(cos_t)
+    side = n - cos_t[:, None] * up[None, :]
+    s = np.linalg.norm(side, axis=1)
+    side = np.where(s[:, None] > 1e-9, side / np.maximum(s, 1e-12)[:, None], 0.0)
+    beta = np.clip(theta - np.radians(contact_deg), 0.0, None)
+    return np.cos(beta)[:, None] * up[None, :] + np.sin(beta)[:, None] * side
+
+
+def _head_angles(machine: MachineProfile, centers, normals, tri, contact_deg: Optional[float] = None):
+    """Angles de tete (axe `tool_directions`, cinematique reelle) aux centres et ecart a cet axe en degres, pire du
+    centre et des trois sommets (C impose par la position : l'orientation atteignable depend du point)."""
+    normals = tool_directions(normals, contact_deg)
     axes = machine.rotation_axes
     step8 = Step8Params()
     ref = np.array([0.0, 0.0, 1.0])
@@ -265,7 +287,7 @@ def compute(
 
     angles = np.zeros((len(faces), len(machine.rotation_axes)))
     deviation = np.zeros(len(faces))
-    rep_angles, rep_dev = _head_angles(machine, centers[rep], normals[rep], tri[rep])
+    rep_angles, rep_dev = _head_angles(machine, centers[rep], normals[rep], tri[rep], params.contact_deg)
     angles[candidates] = rep_angles[group]
     spread = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", normals[candidates], normals[rep][group]), -1, 1)))
     deviation[candidates] = rep_dev[group] + spread
@@ -381,16 +403,25 @@ def split_along_level(vertices, faces, phi, face_mask, level):
 
 
 
-def partition(z: SkinZones, edge_face_angle: float = EDGE_FACE_ANGLE_DEG, facet_smoothing=None,
-              micro_inradius: float = MICRO_INRADIUS, trim_points=None, trim_radius: float = 2.0,
-              retime=None, latest_band: bool = False) -> dict:
+@dataclass(frozen=True)
+class PartitionShape:
+    """Decoupage de `partition` : arete vive (angle entre les faces en dessous), lissage des facettes, rayon des
+    micro-zones."""
+    edge_face_angle: float = EDGE_FACE_ANGLE_DEG
+    facet_smoothing: Optional[float] = None
+    micro_inradius: float = MICRO_INRADIUS
+
+
+def partition(z: SkinZones, shape: PartitionShape = PartitionShape(), trim_points=None, trim_radius: float = 2.0,
+              retime=None, latest_band: bool = False, radius_cache=None) -> dict:
     """Morceaux (aretes vives), bandes de moments en nombre minimal, frontieres lisses le long des isovaleurs, zones,
     micro-zones : renvoie le dictionnaire que la voie Bird ecrivait dans `_skin_pass<k>.npz` (cles `vertices`,
     `faces`, `status`, `moment`, `zone`, `zone_moment`, `normals`, `areas`, `isovalues`, `nozzle_width`, ...).
     `trim_points` : points de collision cumules de P5 (rognage local), faces a moins de `trim_radius` retirees.
     `retime` : liste de (points, moment) -- la tete a touche la PIECE en lissant ces points au moment donne : les
     faces a moins de `trim_radius` ne sont plus accessibles a ce moment (dernier moment accessible ramene a mi-chemin
-    entre leur propre moment et celui-ci) ; la partition les remet dans une bande plus precoce, ou les retire si plus aucune ne convient."""
+    entre leur propre moment et celui-ci) ; la partition les remet dans une bande plus precoce, ou les retire si plus aucune ne convient.
+    `radius_cache` : dictionnaire garde par l'appelant entre deux partitions (`surface_paths.merge_micro_zones`)."""
     isovalues = z.isovalues
     surf_vertices, faces, surf_phi = z.vertices, z.faces, z.phi
     normals, angles, status, moment, last = z.normals, z.angles, z.status.copy(), z.moment, z.last_access.copy()
@@ -419,7 +450,7 @@ def partition(z: SkinZones, edge_face_angle: float = EDGE_FACE_ANGLE_DEG, facet_
     return _partition_core(
         _PartitionInput(surf_vertices, faces, surf_phi, normals, angles, status, moment, last, areas, isovalues,
                         latest_band),
-        edge_face_angle, facet_smoothing, micro_inradius)
+        shape.edge_face_angle, shape.facet_smoothing, shape.micro_inradius, radius_cache)
 
 
 def _assign_bands(piece2, band_moments: dict, moment2, last2, n_edge_pieces: int, n_faces: int, latest=False):
@@ -482,7 +513,7 @@ class _PartitionInput:
     latest_band: bool = False
 
 
-def _partition_core(inp: _PartitionInput, edge_face_angle, facet_smoothing, micro_inradius) -> dict:
+def _partition_core(inp: _PartitionInput, edge_face_angle, facet_smoothing, micro_inradius, radius_cache=None) -> dict:
     surf_vertices, faces, surf_phi, normals, angles = inp.surf_vertices, inp.faces, inp.surf_phi, inp.normals, inp.angles
     status, moment, last, areas, isovalues = inp.status, inp.moment, inp.last, inp.areas, inp.isovalues
     n_faces = len(faces)
@@ -529,7 +560,7 @@ def _partition_core(inp: _PartitionInput, edge_face_angle, facet_smoothing, micr
     # sinon NON lissees (decision utilisateur du 2026-09-28) -- statut 6, hors zone,
     # donc ni creusees par P3 ni tracees par P4
     zone, merged_moment, zone_merges, micro_left = sp.merge_micro_zones(
-        v, f, areas2, zone, zone_moment, last2, micro_inradius)
+        v, f, areas2, zone, zone_moment, last2, micro_inradius, radius_cache)
     for z in micro_left:
         status2[zone == z] = 6
         zone[zone == z] = -1
