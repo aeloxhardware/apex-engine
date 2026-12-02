@@ -96,6 +96,17 @@ class ZoneStyle:
     remedy: str | None = None
 
 
+AUTO = "auto"
+NARROW_INRADIUS = 2.0     # mm : zone plus etroite (distance au bord au plus cela) -> cordons le long du bord
+
+
+def auto_pattern(d_edge) -> str:
+    """Motif `auto` (limite #100) : une bande etroite (dessus du bastingage, couronne de la cheminee) recoit des
+    cordons qui suivent son bord, comme les perimetres d'un trancheur plan ; des hachures a 45 deg y faisaient des
+    zigzags de quelques millimetres. Une zone large recoit des lignes paralleles."""
+    return "concentric_conform" if float(np.max(d_edge)) <= NARROW_INRADIUS else "rectilinear"
+
+
 def zone_paths(zm, face_normals, style: ZoneStyle):
     """Trajectoires d'une zone. Pour Hilbert : part de surface etiree par le
     depliage ; au-dela de sp.HILBERT_WARN_FRACTION sans remede choisi, la zone
@@ -106,6 +117,8 @@ def zone_paths(zm, face_normals, style: ZoneStyle):
     width, edge_rings, edge_overlap, remedy = style.width, style.edge_rings, style.edge_overlap, style.remedy
     d_edge = zm.distance_to_boundary()
     warning, kw = None, {}
+    if pattern == AUTO:
+        pattern = auto_pattern(d_edge)
     fn = pattern
     if pattern == "hilbert":
         uv, frac = sp.hilbert_stretch(zm)
@@ -264,7 +277,7 @@ def trace(skin, options: TraceOptions | None = None, log=False, cache=None):
     zone_angle = o.zone_angle or {}
     zone_remedy = o.zone_remedy or {}
     for name in [general, *zone_pattern.values()]:
-        if name not in sp.PATTERNS:
+        if name not in sp.PATTERNS and name != AUTO:
             raise ValueError(f"motif inconnu : {name} (disponibles : {', '.join(sp.PATTERNS)})")
     for r in [remedy, *zone_remedy.values()]:
         if r not in (None, "A", "B", "C"):

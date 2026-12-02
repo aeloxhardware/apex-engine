@@ -90,7 +90,7 @@ def _events(stderr: str):
             event = json.loads(line)
         except json.JSONDecodeError:
             continue   # journal libre du pipeline
-        if isinstance(event, dict) and event.get("type") in ("step", "log"):
+        if isinstance(event, dict) and event.get("type") in ("step", "log", "tet_mesh", "field"):
             out.append(event)
     return out
 
@@ -129,7 +129,13 @@ def test_slice_end_to_end(tmp_path, capsys):
     assert order.index(("import", 1.0)) < order.index(("tetrahedralization", 0.0))
     assert "ingest" not in [s["slug"] for s in slice_cli._steps()]
 
-    # aucun fichier temporaire ne reste
+    # apercu du maillage : duree mesuree de la tetraedralisation et mailleur employe
+    tet = [e for e in _events(captured.err) if e["type"] == "tet_mesh"]
+    assert len(tet) == 1 and tet[0]["seconds"] >= 0 and tet[0]["mesher"] == "tetgen"
+    field = [e for e in _events(captured.err) if e["type"] == "field"]
+    assert len(field) == 1 and field[0]["samples"] > 0 and len(field[0]["start"]) == 3
+
+    # aucun fichier temporaire ne reste (apercus compris)
     assert sorted(os.listdir(out_dir)) == [os.path.basename(result["gcode"])]
 
 

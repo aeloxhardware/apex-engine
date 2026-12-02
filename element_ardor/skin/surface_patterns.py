@@ -154,12 +154,14 @@ def parallel_lines(zm, width, overlap, angle_deg, aligned, d_edge):
     # jamais la zone : le repli au centre effacait l'alignement)
     offset = width * np.round((center @ m) / width) if aligned else center @ m
     h = zm.V @ m - offset - SEED_JITTER
-    seeds = zm.raw_isolines(h, 0.0)
-    if not seeds:                                   # le plan ne coupe pas la zone : graine au centre
-        h = (zm.V - center) @ m - SEED_JITTER
-        seeds = zm.raw_isolines(h, 0.0)
-    u = zm.distance_to_curves(seeds)
-    signed = np.where(h >= 0, u, -u)
+    planar = _plane_spacing(zm, m)
+    if planar is not None:
+        # zone presque plane le long de m : coupe par des plans (lignes droites, ecart exact) au lieu des niveaux
+        # d'une distance geodesique approchee (methode de la chaleur), dont l'erreur s'accumule d'une ligne a
+        # l'autre (toit du Benchy : lignes ondulees, ecart 0,5 a 0,6 mm au lieu de 0,4 ; limite #100)
+        signed = h / planar
+    else:
+        signed = _geodesic_signed(zm, h, center, m)
     k0, k1 = int(np.floor(signed.min() / width)), int(np.ceil(signed.max() / width))
     ks = np.arange(k0, k1 + 1)
     lines = clip_keep_above(zm.lines_multi(signed, ks * width), d_edge, first_level(width, overlap))
@@ -167,6 +169,36 @@ def parallel_lines(zm, width, overlap, angle_deg, aligned, d_edge):
     for q, pl in sorted(lines, key=lambda kp: (kp[0], float(kp[1].points.mean(axis=0) @ t))):
         out.append((int(ks[q]), pl if (pl.points[-1] - pl.points[0]) @ t >= 0 else pl.subset(slice(None, None, -1))))
     return out
+
+
+PLANAR_MIN_GRADIENT = float(np.cos(np.radians(20.0)))   # pente de la surface le long de m au plus 20 deg ...
+PLANAR_MIN_AREA = 0.95                                    # ... sur 95 % de l'aire de la zone
+
+
+def _plane_spacing(zm, m):
+    """Facteur `g` tel que des plans normaux a `m` espaces de w.g soient espaces de w SUR la surface, si la zone est
+    presque plane le long de m (|grad_surface (x.m)| = sqrt(1 - (m.n)^2) >= PLANAR_MIN_GRADIENT sur PLANAR_MIN_AREA
+    de l'aire) ; None sinon (distance geodesique)."""
+    tri = zm.V[zm.F]
+    cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area = 0.5 * np.linalg.norm(cross, axis=1)
+    if area.sum() <= 0:
+        return None
+    n = cross / np.maximum(2 * area, 1e-30)[:, None]
+    g = np.sqrt(np.clip(1.0 - (n @ m) ** 2, 0.0, 1.0))
+    if area[g >= PLANAR_MIN_GRADIENT].sum() < PLANAR_MIN_AREA * area.sum():
+        return None
+    return float(np.average(g, weights=area))
+
+
+def _geodesic_signed(zm, h, center, m):
+    """Distance geodesique signee a la coupe de la zone par le plan h = 0 (zones courbes)."""
+    seeds = zm.raw_isolines(h, 0.0)
+    if not seeds:                                   # le plan ne coupe pas la zone : graine au centre
+        h = (zm.V - center) @ m - SEED_JITTER
+        seeds = zm.raw_isolines(h, 0.0)
+    u = zm.distance_to_curves(seeds)
+    return np.where(h >= 0, u, -u)
 
 
 def rectilinear(zm, width=NOZZLE_WIDTH, overlap=0.2, angle_deg=45.0, aligned=False, d_edge=None, **options):

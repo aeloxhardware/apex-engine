@@ -56,12 +56,17 @@ class CarveReport:
 
 class ZoneDistance:
     """Distance EXACTE (3D) a la peau retenue, moins l'epaisseur : psi < 0 dans la couche de surface. Au-dela de
-    `band` de la peau, psi vaut `band - t` sans calcul."""
+    `band` de la peau, psi vaut `band - t` sans calcul.
 
-    def __init__(self, zone_vertices: np.ndarray, zone_faces: np.ndarray, params: CarveParams):
+    `face_margin` (une valeur par face, mm, facultatif) : retrait en plus de `t` quand la face la plus proche est
+    celle-la (`body_margin` : demi-epaisseur des cordons du corps vue le long de la normale de la face)."""
+
+    def __init__(self, zone_vertices: np.ndarray, zone_faces: np.ndarray, params: CarveParams,
+                 face_margin: Optional[np.ndarray] = None):
         self.params = params
         self.empty = len(zone_faces) == 0
         self.calls = 0
+        self.face_margin = None if face_margin is None else np.asarray(face_margin, dtype=float)
         if self.empty:
             return
         from element_ardor.step5c_skin_projection import _Surface
@@ -80,10 +85,42 @@ class ZoneDistance:
         idx = np.flatnonzero(self.tree.query(points)[0] <= self.reach)
         for s in range(0, len(idx), 50_000):
             part = idx[s:s + 50_000]
-            _c, dist, _t = self.surface.closest(points[part])
-            out[part] = np.minimum(dist, band) - t
+            if self.face_margin is None:
+                _c, dist, _t = self.surface.closest(points[part])
+                out[part] = np.minimum(dist, band) - t
+            else:
+                _c, dist, tri = self.surface.closest(points[part], want_faces=True)
+                out[part] = np.minimum(dist, band) - t - self.face_margin[tri]
             self.calls += len(part)
         return out
+
+
+def body_margin(zone_vertices: np.ndarray, zone_faces: np.ndarray, tet_mesh: TetMesh, scalar_field: ScalarField,
+                isovalues: np.ndarray) -> np.ndarray:
+    """Retrait en plus de l'epaisseur du lissage, par face de la peau retenue (limite #100). Le creusement coupe
+    l'isosurface MEDIANE de chaque couche du corps (le centre de ses cordons) : un cordon d'epaisseur h depasse de
+    h/2 de part et d'autre, le long de grad phi. Vu le long de la normale n de la face, il depasse de
+    h/2 . |n . grad phi / |grad phi||, avec h = ecart local des isovaleurs / |grad phi|. Sans ce retrait, le dessus des
+    cordons du corps entre dans la couche de lissage (Benchy : de 0,09 mm, centre a 0,21 mm sous le toit au lieu de
+    0,30) et ressort entre les passes."""
+    if len(zone_faces) == 0:
+        return np.zeros(0)
+    tri = zone_vertices[zone_faces]
+    centers = tri.mean(axis=1)
+    normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    tet_centers = tet_mesh.tet_vertices[tet_mesh.tetrahedra].mean(axis=1)
+    _d, tet = cKDTree(tet_centers).query(centers, workers=-1)
+    grad = np.asarray(scalar_field.gradient)[tet]
+    norm = np.maximum(np.linalg.norm(grad, axis=1), 1e-9)
+    iso = np.sort(np.unique(np.asarray(isovalues, dtype=float)))
+    if len(iso) < 2:
+        return np.zeros(len(zone_faces))
+    phi = np.asarray(scalar_field.values)[tet_mesh.tetrahedra[tet]].mean(axis=1)
+    k = np.clip(np.searchsorted(iso, phi) - 1, 0, len(iso) - 2)
+    gaps = np.diff(iso)
+    h = np.minimum(gaps[k], 2.0 * float(np.median(gaps))) / norm     # un trou dans les isovaleurs n'est pas une couche
+    return 0.5 * h * np.abs(np.einsum("ij,ij->i", normals, grad)) / norm
 
 
 def skin_psi(tet_mesh: TetMesh, zone_vertices: np.ndarray, zone_faces: np.ndarray, params: CarveParams) -> np.ndarray:

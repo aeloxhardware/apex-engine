@@ -1,7 +1,8 @@
 """
 Apercu du maillage tetraedrique pour l'interface (animation pendant le tranchage, Element Ardor).
 
-`run_pipeline` publie le maillage des que l'etape « tetrahedralization » est finie (`publish_tet_mesh`) ; le CLI
+`run_pipeline` publie le maillage des que l'etape « tetrahedralization » est finie (`publish_tet_mesh`), puis un
+echantillon du champ de chaleur des que l'etape « field » est finie (`publish_field`) ; le CLI
 (`slice_cli.py`) installe le rappel avec `set_tet_mesh_sink`. Sans rappel, tout est un no-op (tests, appels hors du
 CLI). Rien ne change dans le calcul : l'apercu n'est qu'une copie echantillonnee des coordonnees.
 
@@ -43,3 +44,45 @@ def publish_tet_mesh(tet_mesh) -> None:
         sink(preview_coords(tet_mesh.tet_vertices, tet_mesh.tetrahedra), int(tet_mesh.tet_count))
     except Exception as exc:  # apercu seulement : journalise, jamais bloquant
         print(f"[preview] apercu du maillage tetraedrique ignore : {exc}")
+
+
+# --- Etape « field » : diffusion de la chaleur depuis le plateau ----------------------------------------------------
+
+MAX_FIELD_SAMPLES = 20_000
+
+_field_sink: Optional[Callable[[np.ndarray, np.ndarray], None]] = None
+
+
+def set_field_sink(sink: Optional[Callable[[np.ndarray, np.ndarray], None]]) -> None:
+    """Rappel `sink(samples, start)` : `samples` (n, 7) float32 = centre du tetraedre (x, y, z), valeur du champ au
+    centre, gradient du champ (gx, gy, gz), repere moteur ; `start` (3,) float64 = point de depart de la chaleur
+    (centre des noeuds ou le champ est minimal : le contact avec le plateau). `None` : no-op."""
+    global _field_sink
+    _field_sink = sink
+
+
+def field_samples(tet_mesh, scalar_field, limit: int = MAX_FIELD_SAMPLES) -> tuple[np.ndarray, np.ndarray]:
+    """Echantillon du champ par tetraedre (au plus `limit`, graine fixe) et point de depart de la chaleur."""
+    vertices = np.asarray(tet_mesh.tet_vertices, dtype=np.float64)
+    tets = np.asarray(tet_mesh.tetrahedra, dtype=np.int64).reshape(-1, 4)
+    values = np.asarray(scalar_field.values, dtype=np.float64)
+    gradient = np.asarray(scalar_field.gradient, dtype=np.float64).reshape(-1, 3)
+    keep = np.arange(len(tets))
+    if len(tets) > limit:
+        keep = np.sort(np.random.default_rng(0).choice(len(tets), size=limit, replace=False))
+    centers = vertices[tets[keep]].mean(axis=1)
+    samples = np.column_stack([centers, values[tets[keep]].mean(axis=1), gradient[keep]])
+    span = float(np.ptp(values)) or 1.0
+    start = vertices[values <= values.min() + 1e-6 * span].mean(axis=0)
+    return np.ascontiguousarray(samples, dtype=np.float32), start
+
+
+def publish_field(tet_mesh, scalar_field) -> None:
+    """Transmet l'echantillon du champ au rappel installe ; une erreur de l'apercu n'arrete jamais le tranchage."""
+    sink = _field_sink
+    if sink is None or tet_mesh is None or scalar_field is None or scalar_field.gradient is None:
+        return
+    try:
+        sink(*field_samples(tet_mesh, scalar_field))
+    except Exception as exc:  # apercu seulement : journalise, jamais bloquant
+        print(f"[preview] apercu du champ ignore : {exc}")

@@ -44,3 +44,36 @@ def test_sink_error_never_raises():
         preview.publish_tet_mesh(_mesh(1))
     finally:
         preview.set_tet_mesh_sink(None)
+
+
+def _field(tet_mesh):
+    from core.mesh_types import ScalarField
+    values = tet_mesh.tet_vertices[:, 2].astype(np.float64)       # distance au plateau z = 0
+    gradient = np.tile([0.0, 0.0, 1.0], (len(tet_mesh.tetrahedra), 1))
+    return ScalarField(values=values, gradient=gradient)
+
+
+def test_field_samples():
+    mesh = _mesh(3)
+    samples, start = preview.field_samples(mesh, _field(mesh))
+    assert samples.shape == (3, 7) and samples.dtype == np.float32
+    centers = mesh.tet_vertices[mesh.tetrahedra].mean(axis=1)
+    assert np.allclose(samples[:, :3], centers) and np.allclose(samples[:, 3], centers[:, 2])
+    assert np.allclose(samples[:, 4:], [0, 0, 1])
+    low = mesh.tet_vertices[mesh.tet_vertices[:, 2] <= mesh.tet_vertices[:, 2].min() + 1e-9]
+    assert np.allclose(start, low.mean(axis=0))
+    assert len(preview.field_samples(mesh, _field(mesh), limit=2)[0]) == 2
+
+
+def test_publish_field_noop_and_safe():
+    mesh = _mesh(2)
+    preview.publish_field(mesh, _field(mesh))   # sans rappel : rien
+    seen = []
+    preview.set_field_sink(lambda samples, start: seen.append((samples.shape, len(start))))
+    try:
+        preview.publish_field(mesh, _field(mesh))
+        assert seen == [((2, 7), 3)]
+        preview.set_field_sink(lambda *_args: (_ for _ in ()).throw(OSError("plein")))
+        preview.publish_field(mesh, _field(mesh))   # une erreur ne remonte jamais
+    finally:
+        preview.set_field_sink(None)

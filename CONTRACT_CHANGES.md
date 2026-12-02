@@ -4,6 +4,27 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Changement compatible (2026-12-02, session interface, alpha-0.2.3.1.14.10.0.320) : le numero du contrat NE CHANGE PAS
+- La ligne `regions` (ajoutee le meme jour, jamais publiee hors de cette session) est RETIREE, avec `publish_regions`.
+- Nouvelle ligne apres l'etape « field » : `{"type": "field", "path", "samples", "start"}` ; `path` designe
+  `apercu_champ.f32` dans `output_dir` (`samples` x 7 float32 : centre d'un tetraedre (x, y, z), valeur du champ,
+  gradient (gx, gy, gz), au plus 20 000, graine fixe), `start` le point de depart de la chaleur (centre des noeuds a
+  champ minimal : contact plateau), repere moteur. Source : `core/preview.py` (`publish_field`, no-op hors du CLI,
+  jamais bloquant), appel dans `main._analysis_stages`. Fichier supprime en fin de tranchage. Calcul et G-code inchanges.
+
+## Ajout compatible (2026-12-02, session interface, alpha-0.2.3.1.14.9.0.315) : le numero du contrat NE CHANGE PAS
+- Ligne `tet_mesh` : deux champs de plus, `seconds` (duree mesuree de la tetraedralisation, s) et `mesher` (« tetgen »
+  ou « tetranet », celui qui a servi). Les fichiers `apercu_tetraedres.f32` et `apercu_regions.bin` sont supprimes a la
+  fin du tranchage (l'interface les lit des leur annonce). Un consommateur qui ne connait pas ces champs peut les ignorer.
+
+## Ajout compatible (2026-12-02, session interface, alpha-0.2.3.1.14.8.0.314) : le numero du contrat NE CHANGE PAS
+- `main.py slice`, Element Ardor : apres l'etape « segmentation », une ligne `{"type": "regions", "path", "faces", "regions"}` ;
+  `path` designe `apercu_regions.bin` dans `output_dir` (`faces` x 3 sommets x (x, y, z) float32, puis la region int32
+  de chaque face, -1 hors region) ; `regions` : `[{"id", "direction", "center", "size", "depth"}]` (direction
+  d'impression de la region, barycentre pondere par l'aire, racine de l'aire, profondeur depuis le plateau), repere
+  moteur. Source : `core/preview.py` (`publish_regions`, no-op hors du CLI, jamais bloquant), appel dans
+  `main._analysis_stages`. Calcul et G-code inchanges. Un consommateur qui ne connait pas `regions` peut l'ignorer.
+
 ## Contrat 16 (2026-12-02, alpha-0.2.3.1.13.1.0.281) : le numero passe de 15 a 16 (G-code du lissage change)
 - `skin.contact_deg` (nouveau, 60, null = ancien comportement) : axe de la tete des passes de lissage vertical tant que
   la face penche de moins de cet angle, sinon penche de l'excedent seulement (limite #99). Les angles des passes et

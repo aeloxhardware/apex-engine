@@ -35,6 +35,7 @@ import dataclasses
 import json
 import os
 import sys
+import time
 import traceback
 
 import numpy as np
@@ -266,19 +267,46 @@ def _slice_ardor(request: dict, final_path: str, temp_path: str, progress, log, 
         """Avancement reel d'une sous-etape (TetraNet : prepare / tetrahedralize / verify)."""
         _emit(log, {"type": "substep", "slug": slug, "sub": sub, "fraction": float(fraction)})
 
+    started: dict = {}
+
+    def timed_progress(stage: str, fraction: float) -> None:
+        """Note le debut reel de chaque etape (duree de la tetraedralisation dans l'apercu), puis avance."""
+        started.setdefault(stage, time.monotonic())
+        progress(stage, fraction)
+
+    def tet_seconds() -> float:
+        """Duree mesuree de la tetraedralisation. Sans jalon de bascule (l'etape n'a commence qu'a la fin de
+        l'ingestion), elle est comptee depuis le debut de l'import, qui la contient."""
+        now = time.monotonic()
+        start = started.get("tetrahedralization", now)
+        if now - start < 0.05:
+            start = started.get("import", start)
+        return round(now - start, 2)
+
     def tet_mesh(coords: np.ndarray, total: int) -> None:
         """Apercu du maillage tetraedrique (core/preview.py) : fichier float32 a cote du G-code, puis une ligne
-        {type: 'tet_mesh'} qui le designe ; l'interface l'anime pendant la suite du tranchage."""
+        {type: 'tet_mesh'} qui le designe, avec la duree mesuree et le mailleur ; l'interface l'anime pendant la
+        suite du tranchage."""
         path = os.path.join(os.path.dirname(final_path), "apercu_tetraedres.f32")
         coords.astype("<f4", copy=False).tofile(path)
-        _emit(log, {"type": "tet_mesh", "path": os.path.abspath(path), "tets": int(coords.shape[0]), "total": total})
+        _emit(log, {"type": "tet_mesh", "path": os.path.abspath(path), "tets": int(coords.shape[0]), "total": total,
+                    "seconds": tet_seconds(), "mesher": str(getattr(request["params"], "mesher", "tetgen"))})
+
+    def field(samples: np.ndarray, start: np.ndarray) -> None:
+        """Apercu du champ de chaleur (core/preview.py) : echantillon float32 (n x 7) a cote du G-code, puis une ligne
+        {type: 'field'} avec le point de depart de la chaleur ; l'interface en tire l'arbre de diffusion."""
+        path = os.path.join(os.path.dirname(final_path), "apercu_champ.f32")
+        samples.astype("<f4", copy=False).tofile(path)
+        _emit(log, {"type": "field", "path": os.path.abspath(path), "samples": int(samples.shape[0]),
+                    "start": [float(v) for v in start]})
 
     _core_preview.set_tet_mesh_sink(tet_mesh)
+    _core_preview.set_field_sink(field)
     try:
         # Le journal libre du pipeline (print) va sur la sortie d'erreur : la sortie standard ne
         # porte que le resultat.
         with runtime.use(request["params"].runtime), contextlib.redirect_stdout(log):
-            result = run_pipeline(request["mesh"], request["params"], progress=progress, substep=substep)
+            result = run_pipeline(request["mesh"], request["params"], progress=timed_progress, substep=substep)
             progress("export", 0.0)
             _core_progress.begin(lambda fraction: progress("export", fraction))   # R-017
             try:
@@ -306,6 +334,11 @@ def _slice_ardor(request: dict, final_path: str, temp_path: str, progress, log, 
         _core_progress.end()   # R-017 : jamais de rappel vers `log`, qui va etre ferme
         _core_progress.set_stage_switcher(None)
         _core_preview.set_tet_mesh_sink(None)
+        _core_preview.set_field_sink(None)
+        # Les apercus sont lus par l'interface des leur annonce : rien ne reste a cote du G-code.
+        for name in ("apercu_tetraedres.f32", "apercu_champ.f32"):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(os.path.join(os.path.dirname(final_path), name))
 
     warnings = []
     if result.adjustment_report.unresolved_collisions:

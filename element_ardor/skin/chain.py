@@ -40,7 +40,9 @@ _BAR_EXCLUSION = (0.80, 0.99)
 @dataclass
 class SkinParams:
     thickness: float = 0.2                 # epaisseur de la couche de lissage (mm)
-    pattern: str = "rectilinear"           # motif des trajectoires de surface (surface_paths.PATTERNS)
+    # motif des trajectoires de surface (surface_paths.PATTERNS, ou "auto" : bord suivi sur les bandes etroites,
+    # lignes paralleles ailleurs, `paths.auto_pattern`, limite #100)
+    pattern: str = "auto"
     head_tolerance_deg: float = 45.0       # ecart maximal tete / normale
     trim_radius: float = 2.0               # rayon de rognage autour d'un point de collision (mm)
     max_iter: int = 8                      # tours de la boucle de rognage
@@ -58,6 +60,9 @@ class SkinParams:
     proxy_loop: bool = True
     # bande de chaque face : la plus tardive encore accessible (True) ou la plus precoce (False, voie Bird)
     latest_band: bool = False
+    # creusement : retirer aussi la demi-epaisseur des cordons du corps (`carve.body_margin`, limite #100) ; False :
+    # le centre des cordons a `thickness` de la surface, leur dessus entre dans la couche de lissage (avant)
+    body_margin: bool = True
     # Faces a moins de ceci (mm) d'une grande surface deja conforme (`SkinInputs.conform`) : jamais lissees. Le toit du
     # Benchy en couches conformes recevait sinon un liseré de peau irregulier sur son bord arrondi (2026-11-25).
     conform_clearance: float = 1.5
@@ -170,9 +175,12 @@ class _SkinRun:
         cp = carve.CarveParams(thickness=params.thickness)
         keep = (skin["zone"] >= 0) & ~np.isin(skin["zone"], list(excluded))
         zone_faces = skin["faces"][keep]
+        margin = (carve.body_margin(skin["vertices"], zone_faces, self.tet_mesh, self.scalar_field,
+                                    [layer.isovalue for layer in self.layers]) if params.body_margin else None)
         with _progress.phase(0.0, 0.3):
             carved, _rep = self.timed("P3 creusement", carve.carve_layers, self.layers, self.tet_mesh,
-                                      self.scalar_field, carve.ZoneDistance(skin["vertices"], zone_faces, cp), cp)
+                                      self.scalar_field,
+                                      carve.ZoneDistance(skin["vertices"], zone_faces, cp, margin), cp)
         with _progress.phase(0.3, 1.0):
             filled_c = self.timed("remplissage du corps creuse (etape 6)", s6.run, carved, self.mesh_data,
                                   self.overhang_map, self.toolpath2d_params)

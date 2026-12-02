@@ -609,6 +609,7 @@ def _analysis_stages(params: PipelineParams, mesh_data, tet_mesh, ingest_report,
     print("[main] Etape 4/10 - resolution du champ scalaire")
     _fs_params = _effective_field_solver_params(params)
     scalar_field = field_solver_run(tet_mesh, mesh_data, overhang_map, region_dependency_graph, _fs_params)
+    _preview.publish_field(tet_mesh, scalar_field)   # apercu cote interface (no-op hors du CLI)
     return overhang_map, region_dependency_graph, scalar_field
 
 
