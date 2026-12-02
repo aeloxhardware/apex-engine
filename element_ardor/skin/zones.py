@@ -426,10 +426,11 @@ def _faces_within(points: np.ndarray, tri: np.ndarray, centers: np.ndarray, radi
 @dataclass(frozen=True)
 class PartitionShape:
     """Decoupage de `partition` : arete vive (angle entre les faces en dessous), lissage des facettes, rayon des
-    micro-zones."""
+    micro-zones, aire des ilots de bande rattaches."""
     edge_face_angle: float = EDGE_FACE_ANGLE_DEG
     facet_smoothing: Optional[float] = None
     micro_inradius: float = MICRO_INRADIUS
+    island_area: float = 0.0     # mm2 : ilots de bande rattaches a la voisine (`_absorb_islands`) ; 0 = aucun
 
 
 def partition(z: SkinZones, shape: PartitionShape = PartitionShape(), trim_points=None, trim_radius: float = 2.0,
@@ -455,6 +456,7 @@ def partition(z: SkinZones, shape: PartitionShape = PartitionShape(), trim_point
         trim_pts = np.asarray(trim_points, dtype=float).reshape(-1, 3)
         if len(trim_pts):
             status[(status == 0) & _faces_within(trim_pts, tri, centers, trim_radius)] = STATUS_OBJECT
+    last_p2 = last.copy()
     for pts, at in (retime or ()):
         pts = np.asarray(pts, dtype=float).reshape(-1, 3)
         if len(pts):
@@ -463,9 +465,10 @@ def partition(z: SkinZones, shape: PartitionShape = PartitionShape(), trim_point
             # qu'a sa hauteur) et le moment fautif : l'ecart est divise par deux a chaque tour de la boucle de P5
             last[sel] = np.minimum(last[sel], np.minimum((moment[sel] + int(at)) // 2, int(at) - 1))
     status[(status == 0) & (last < moment)] = STATUS_OBJECT
+    pinned = last < last_p2               # faces re-calees par P5 : jamais rattachees a une bande plus tardive
     return _partition_core(
         _PartitionInput(surf_vertices, faces, surf_phi, normals, angles, status, moment, last, areas, isovalues,
-                        latest_band),
+                        latest_band, shape.island_area, pinned),
         shape.edge_face_angle, shape.facet_smoothing, shape.micro_inradius, radius_cache)
 
 
@@ -490,6 +493,47 @@ def _assign_bands(piece2, band_moments: dict, moment2, last2, n_edge_pieces: int
             valid = np.flatnonzero((pts >= moment2[sel[q]]) & (pts <= last2[sel[q]]))
             j[q] = valid[0] if len(valid) else -1
         band[sel] = np.where(j >= 0, j, -1)
+    return band
+
+
+ISLAND_AREA = 15.0     # mm2 : ilot de bande rattache a sa voisine (`_absorb_islands`, limite #100)
+
+
+def _absorb_islands(f, areas2, movable, piece2, band, moment2, band_moments: dict, max_area=ISLAND_AREA):
+    """Rattache a la bande voisine (meme morceau, plus longue frontiere commune) chaque ilot de bande de moins de
+    `max_area` mm2, si cette bande vient apres le moment porteur de toutes ses faces (la matiere dessous est la).
+    Le dernier moment accessible de P2 est estime avec une tete echantillonnee tous les 5 mm : il est bruite, et la
+    bande la plus tardive (`latest_band`) semait le toit du Benchy d'ilots de quelques mm2, devenus autant de petites
+    zones aux motifs differents. Le rattachement peut depasser cette estimation : P5 controle ensuite chaque point
+    avec la tete complete, et la boucle de rognage re-cale ce qui touche ; ses faces re-calees ne sont pas
+    `movable` (ni deplacees, ni comptees comme voisines), sinon le rattachement defait le re-calage a chaque tour."""
+    kept = np.flatnonzero(movable & (band >= 0))
+    if not len(kept):
+        return band
+    adj = face_adjacency(f[kept]).tocoo()
+    for _round in range(3):
+        same = (piece2[kept][adj.row] == piece2[kept][adj.col]) & (band[kept][adj.row] == band[kept][adj.col])
+        g = coo_matrix((np.ones(same.sum()), (adj.row[same], adj.col[same])), shape=(len(kept),) * 2)
+        n, comp = connected_components(g, directed=False)
+        comp_area = np.bincount(comp, weights=areas2[kept], minlength=n)
+        changed = False
+        for c in np.flatnonzero(comp_area < max_area):
+            ids = np.flatnonzero(comp == c)
+            border = np.isin(adj.row, ids) & ~np.isin(adj.col, ids)
+            other = adj.col[border]
+            other = other[piece2[kept][other] == piece2[kept][ids[0]]]
+            if not len(other):
+                continue
+            p = int(piece2[kept][ids[0]])
+            need = int(moment2[kept][ids].max())
+            bands, counts = np.unique(band[kept][other], return_counts=True)
+            for b in bands[np.argsort(-counts)]:
+                if band_moments[p][b] >= need:
+                    band[kept[ids]] = b
+                    changed = True
+                    break
+        if not changed:
+            break
     return band
 
 
@@ -527,6 +571,8 @@ class _PartitionInput:
     areas: np.ndarray
     isovalues: np.ndarray
     latest_band: bool = False
+    island_area: float = 0.0
+    pinned: Optional[np.ndarray] = None
 
 
 def _partition_core(inp: _PartitionInput, edge_face_angle, facet_smoothing, micro_inradius, radius_cache=None) -> dict:
@@ -571,6 +617,10 @@ def _partition_core(inp: _PartitionInput, edge_face_angle, facet_smoothing, micr
     band = _assign_bands(piece2, band_moments, moment2, last2, n_edge_pieces, len(f), inp.latest_band)
     tri2 = v[f]
     areas2 = 0.5 * np.linalg.norm(np.cross(tri2[:, 1] - tri2[:, 0], tri2[:, 2] - tri2[:, 0]), axis=1)
+    if inp.island_area > 0:
+        pinned2 = np.zeros(len(f), bool) if inp.pinned is None else inp.pinned[origin]
+        band = _absorb_islands(f, areas2, (status2 == 0) & ~pinned2, piece2, band, moment2, band_moments,
+                               inp.island_area)
     zone, zone_moment = _connected_zones(f, areas2, status2, piece2, band, moment2)
     # micro-zones : rattachees a une voisine si la fusion reste accessible,
     # sinon NON lissees (decision utilisateur du 2026-09-28) -- statut 6, hors zone,

@@ -243,7 +243,7 @@ struct SupportCheckParams {
 
 struct SkinParams {
     double thickness{0.2};
-    std::string pattern{"rectilinear"};
+    std::string pattern{"auto"};
     double head_tolerance_deg{45.0};
     double trim_radius{2.0};
     int max_iter{8};
@@ -256,7 +256,9 @@ struct SkinParams {
     std::optional<double> stair_min_deg{2.0};
     std::optional<double> stair_max_deg{80.0};
     bool proxy_loop{true};
-    bool latest_band{false};
+    bool latest_band{true};
+    bool body_margin{true};
+    double island_area{15.0};
     double conform_clearance{1.5};
     std::optional<double> contact_deg{60.0};
 };

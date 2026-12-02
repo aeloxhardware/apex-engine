@@ -94,17 +94,63 @@ class ZoneStyle:
     edge_rings: int = 1
     edge_overlap: float = sp.EDGE_OVERLAP
     remedy: str | None = None
+    cut_segments: object = None     # (k, 2, 3) coupures entre zones d'une meme surface (`strip_lines`)
 
 
 AUTO = "auto"
 NARROW_INRADIUS = 2.0     # mm : zone plus etroite (distance au bord au plus cela) -> cordons le long du bord
 
 
-def auto_pattern(d_edge) -> str:
-    """Motif `auto` (limite #100) : une bande etroite (dessus du bastingage, couronne de la cheminee) recoit des
-    cordons qui suivent son bord, comme les perimetres d'un trancheur plan ; des hachures a 45 deg y faisaient des
-    zigzags de quelques millimetres. Une zone large recoit des lignes paralleles."""
-    return "concentric_conform" if float(np.max(d_edge)) <= NARROW_INRADIUS else "rectilinear"
+AUTO_INNER = "auto_inner"     # motif `auto` d'une zone d'une surface LARGE (`piece_widths`)
+
+
+def auto_pattern(d_edge, inner: bool = False) -> str:
+    """Motif `auto` (limite #100), comme un trancheur plan : une bande etroite (dessus du bastingage, couronne de la
+    cheminee) recoit des cordons qui suivent son bord ; des hachures a 45 deg y faisaient des zigzags de quelques
+    millimetres. Une zone large, ou toute zone d'une surface large meme decoupee en bandes (collier du toit autour de
+    la cheminee, `inner`), recoit des lignes paralleles EN PHASE d'une zone a l'autre : elles se prolongent
+    par-dessus la couture au lieu d'en dessiner le contour."""
+    if not inner and float(np.max(d_edge)) <= NARROW_INRADIUS:
+        return "strip_lines"
+    return "aligned_rectilinear"
+
+
+def zone_cut_segments(skin, faces) -> np.ndarray:
+    """Segments (k, 2, 3) du bord des faces `faces` partages avec une face du MEME morceau (`edge_piece`) hors de
+    ces faces : coupures creees par le decoupage en bandes ou le rognage, pas des bords de la surface."""
+    piece = skin.get("edge_piece")
+    if piece is None or not len(faces):
+        return np.zeros((0, 2, 3))
+    all_f, v = skin["faces"], skin["vertices"]
+    mine = np.zeros(len(all_f), bool)
+    mine[faces] = True
+    near = np.flatnonzero(np.isin(all_f, np.unique(all_f[faces])).any(axis=1) & (piece == piece[faces[0]]))
+    e = np.sort(np.concatenate([all_f[near][:, [0, 1]], all_f[near][:, [1, 2]], all_f[near][:, [2, 0]]]), axis=1)
+    owner = np.tile(near, 3)
+    order = np.lexsort((e[:, 1], e[:, 0]))
+    e, owner = e[order], owner[order]
+    same = np.flatnonzero(np.all(e[1:] == e[:-1], axis=1))
+    a, b = owner[same], owner[same + 1]
+    cut = mine[a] != mine[b]
+    return v[e[same[cut]]]
+
+
+def piece_widths(skin) -> dict:
+    """Largeur de chaque morceau de surface (`edge_piece` : faces entre aretes vives, toutes zones confondues),
+    2 x aire / longueur de son bord EXTERIEUR (plus longue boucle : les trous interieurs, faces non retenues, ne
+    comptent pas) : la largeur d'une bande, de l'ordre du rayon pour un disque."""
+    from element_ardor.skin.surface_mesh import boundary_loops
+    piece, faces, v = skin.get("edge_piece"), skin["faces"], skin["vertices"]
+    if piece is None:
+        return {}
+    out = {}
+    for q in np.unique(piece[piece >= 0]):
+        sel = np.flatnonzero(piece == q)
+        loops = boundary_loops(faces[sel])
+        outer = max((float(np.linalg.norm(v[lp] - v[np.roll(lp, -1)], axis=1).sum()) for lp in loops if len(lp) > 2),
+                    default=0.0)
+        out[int(q)] = 2.0 * float(skin["areas"][sel].sum()) / outer if outer > 0 else np.inf
+    return out
 
 
 def zone_paths(zm, face_normals, style: ZoneStyle):
@@ -117,9 +163,11 @@ def zone_paths(zm, face_normals, style: ZoneStyle):
     width, edge_rings, edge_overlap, remedy = style.width, style.edge_rings, style.edge_overlap, style.remedy
     d_edge = zm.distance_to_boundary()
     warning, kw = None, {}
-    if pattern == AUTO:
-        pattern = auto_pattern(d_edge)
+    if pattern in (AUTO, AUTO_INNER):
+        pattern = auto_pattern(d_edge, inner=pattern == AUTO_INNER)
     fn = pattern
+    if pattern == "strip_lines":                         # cordons le long des vrais bords : pas de cordon de bord
+        kw, edge_rings = {"cut_segments": style.cut_segments}, 0
     if pattern == "hilbert":
         uv, frac = sp.hilbert_stretch(zm)
         if remedy == "B":
@@ -237,10 +285,11 @@ def _trace_zone(entry: dict, skin, faces, normals, pattern, angle, remedy, opts:
     thickness, width = opts.thickness, opts.width
     try:
         zm = sp.ZoneMesh(skin["vertices"], skin["faces"][faces])
+        cuts = zone_cut_segments(skin, faces) if pattern in (AUTO, "strip_lines") else None
         paths, pnormals, _d, warning = zone_paths(
             zm, normals[faces],
             ZoneStyle(pattern, angle, opts.overlap, thickness, opts.order, width, opts.edge_rings, opts.edge_overlap,
-                      remedy))
+                      remedy, cuts))
         if warning:
             entry["warning"] = warning
         entry.update(paths=paths, normals=pnormals, extrusion=[1.0] * len(paths))
@@ -277,7 +326,7 @@ def trace(skin, options: TraceOptions | None = None, log=False, cache=None):
     zone_angle = o.zone_angle or {}
     zone_remedy = o.zone_remedy or {}
     for name in [general, *zone_pattern.values()]:
-        if name not in sp.PATTERNS and name != AUTO:
+        if name not in sp.PATTERNS and name not in (AUTO, AUTO_INNER):
             raise ValueError(f"motif inconnu : {name} (disponibles : {', '.join(sp.PATTERNS)})")
     for r in [remedy, *zone_remedy.values()]:
         if r not in (None, "A", "B", "C"):
@@ -288,10 +337,15 @@ def trace(skin, options: TraceOptions | None = None, log=False, cache=None):
     zone, zone_moment = skin["zone"], {z: int(m) for z, m in enumerate(skin["zone_moment"])}
     merges = [tuple(r) for r in skin["zone_merges"]] if "zone_merges" in skin else []
     zones = [z for z in sorted(zone_moment) if (zone == z).any() and (only is None or z in only)]
-    out = {}
+    out, widths = {}, None
     for z in zones:
         faces = np.flatnonzero(zone == z)
         pattern = zone_pattern.get(z, general)
+        if pattern == AUTO and "edge_piece" in skin:
+            widths = widths if widths is not None else piece_widths(skin)
+            pieces = np.unique(skin["edge_piece"][faces])
+            if max(widths.get(int(q), 0.0) for q in pieces) > 2 * NARROW_INRADIUS:
+                pattern = AUTO_INNER
         angle = zone_angle.get(z, line_angle)
         entry = {"moment": int(zone_moment[z]), "pattern": pattern, "angle": angle, "faces": faces,
                  "area": float(skin["areas"][faces].sum()), "thickness": thickness, "edge_rings": edge_rings,

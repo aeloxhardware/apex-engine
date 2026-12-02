@@ -58,11 +58,14 @@ class SkinParams:
     # boucle de rognage sur un substitut des trajectoires (paths.proxy) tant qu'il reste des contacts : P4 n'est trace
     # qu'une fois (Benchy : 163 s de P4 sur 5 tours). False : trace complet a chaque tour (avant le 2026-11-19).
     proxy_loop: bool = True
-    # bande de chaque face : la plus tardive encore accessible (True) ou la plus precoce (False, voie Bird)
-    latest_band: bool = False
+    # bande de chaque face : la plus tardive encore accessible (True, depuis le 2026-12-02, limite #100 : un seul
+    # toit au lieu d'anneaux) ou la plus precoce (False, voie Bird)
+    latest_band: bool = True
     # creusement : retirer aussi la demi-epaisseur des cordons du corps (`carve.body_margin`, limite #100) ; False :
     # le centre des cordons a `thickness` de la surface, leur dessus entre dans la couche de lissage (avant)
     body_margin: bool = True
+    # mm2 : ilot de bande plus petit rattache a la bande voisine (`zones._absorb_islands`, limite #100) ; 0 = aucun
+    island_area: float = 15.0
     # Faces a moins de ceci (mm) d'une grande surface deja conforme (`SkinInputs.conform`) : jamais lissees. Le toit du
     # Benchy en couches conformes recevait sinon un liseré de peau irregulier sur son bord arrondi (2026-11-25).
     conform_clearance: float = 1.5
@@ -144,7 +147,9 @@ class _SkinRun:
                                            contact_deg=params.contact_deg)
         for it in range(1, params.max_iter + 1):
             _progress.report(it - 1, params.max_iter)      # tours termines sur le maximum (la boucle peut finir avant)
-            skin = self.timed("P2 partition", zones.partition, z, trim_points=trim, trim_radius=params.trim_radius,
+            skin = self.timed("P2 partition", zones.partition, z,
+                              zones.PartitionShape(island_area=params.island_area), trim_points=trim,
+                              trim_radius=params.trim_radius,
                               retime=retime, latest_band=params.latest_band, radius_cache=radius_cache)
             for real in ((False, True) if use_proxy else (True,)):
                 traced = (self.timed("P4 trajectoires", skin_paths.trace, skin,

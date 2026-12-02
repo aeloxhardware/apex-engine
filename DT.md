@@ -102,6 +102,12 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
   l'éventail coupe en anneaux. Tête des passes verticale jusqu'à 60° de pente (`skin.contact_deg`, comme Aeolis), toit
   lissé quand il n'est pas parallèle aux couches : 1 423 mm² ; partition 151 → 95 s. Quatre modèles et Benchy : 0
   collision non résolue, tranchage ×2 à ×5,4. Interrupteur « Lissage non planaire » actif par défaut dans l'interface.
+- [x] **Capture du 2026-12-02 (lissage irrégulier, limite #100, contrat 17)** : lignes du toit ondulées et trop
+  écartées (distance géodésique approchée) → coupe par des plans sur les zones planes (couverture du toit 0,91 → 0,99) ;
+  toit en anneaux → bande la plus tardive par défaut, îlots rattachés ; bastingage en zigzags → cordons le long des
+  vrais bords (`strip_lines`) ; corps creusé de la demi-épaisseur de ses cordons. Cinq modèles : 0 collision non résolue.
+- [ ] Lissage : bastingage de proue en tronçons de 3 à 10 mm² (boucle de rognage), collier et dessus de la cheminée
+  irréguliers ; baisse des points de lissage (death −21 %) non analysée (aire lissée non mesurée).
 - [ ] Toit de la XYZAB en anneaux SANS lissage (voûte de l'éventail sous une dalle de 2 mm) : calage par le champ essayé
   et écarté (10,7 % de tétraèdres inversés) ; avec le lissage, couvert par les passes.
 - [ ] Lissage : une zone touchée à la vérification finale est retirée en entier (Benchy : arrière du bastingage, 3

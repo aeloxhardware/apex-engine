@@ -4,6 +4,14 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Contrat 17 (2026-12-02) : le numero passe de 16 a 17 (G-code du lissage change)
+- `skin.pattern` : defaut `"auto"` (etait `"rectilinear"`) : cordons le long des vrais bords sur les surfaces etroites,
+  lignes droites en phase ailleurs (limite #100). Les zones presque planes sont coupees par des plans (lignes droites).
+- `skin.latest_band` : defaut `true` (etait `false`) ; nouveau `skin.island_area` (15 mm2, 0 = aucun) ; nouveau
+  `skin.body_margin` (`true`) : le corps est creuse de la demi-epaisseur de ses cordons en plus.
+- Sans `skin` (null, defaut du moteur) : G-code inchange.
+- Ce que l'interface doit faire : `APEX_CONTRACT_VERSION = 17`, `pnpm schema:sync`.
+
 ## Changement compatible (2026-12-02, session interface, alpha-0.2.3.1.14.10.0.320) : le numero du contrat NE CHANGE PAS
 - La ligne `regions` (ajoutee le meme jour, jamais publiee hors de cette session) est RETIREE, avec `publish_regions`.
 - Nouvelle ligne apres l'etape « field » : `{"type": "field", "path", "samples", "start"}` ; `path` designe

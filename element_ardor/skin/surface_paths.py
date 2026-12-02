@@ -78,6 +78,7 @@ from element_ardor.skin.surface_patterns import (  # noqa: F401  (réexport : im
     merge_polylines,
     monotonic_line,
     monotonic_strips,
+    strip_lines,
     octagram_spiral,
     order_by_level,
     parallel_lines,
@@ -310,6 +311,7 @@ def merge_micro_zones(vertices, faces, areas, zone, zone_moment, last_access, mi
 # --- registre des motifs (memes noms que surface_patterns.PATTERNS) ----------
 PATTERNS = {
     "concentric_conform": concentric_conform,
+    "strip_lines": strip_lines,
     "concentric": concentric_circles,
     "rectilinear": rectilinear,
     "aligned_rectilinear": aligned_rectilinear,

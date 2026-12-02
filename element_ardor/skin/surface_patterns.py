@@ -93,6 +93,61 @@ def concentric_conform(zm, width=NOZZLE_WIDTH, overlap=0.2, order="outside_in", 
     return _nested(zm, d, first_level(width, overlap), width, overlap, order, d, clip=False)
 
 
+def _segment_distance(points, segments):
+    """Distance de chaque point au plus proche des segments (k, 2, 3)."""
+    a, b = segments[:, 0], segments[:, 1]
+    ab = b - a
+    t = np.clip(np.einsum("pkj,kj->pk", points[:, None, :] - a[None], ab) / np.maximum((ab * ab).sum(1), 1e-30),
+                0.0, 1.0)
+    closest = a[None] + t[:, :, None] * ab[None]
+    return np.linalg.norm(points[:, None, :] - closest, axis=2).min(axis=1)
+
+
+def real_boundary_seeds(zm, cut_segments, tol=1e-5):
+    """Graines (sommets potpourri3d) des morceaux du bord de la zone qui sont de VRAIS bords de la surface : les
+    aretes de bord posees sur `cut_segments` (coupures entre zones d'une meme surface) en sont retirees. Rend
+    (graines, il y a une coupure)."""
+    from element_ardor.skin.surface_mesh import boundary_loops
+    seeds, has_cut = [], False
+    for lp in boundary_loops(zm.F):
+        if len(lp) < 2:
+            continue
+        nxt = np.roll(lp, -1)
+        mid = 0.5 * (zm.V[lp] + zm.V[nxt])
+        cut = (_segment_distance(mid, cut_segments) < tol) if len(cut_segments) else np.zeros(len(lp), bool)
+        has_cut |= bool(cut.any())
+        if not cut.any():
+            seeds.append([(int(i), []) for i in np.r_[lp, lp[:1]]])
+            continue
+        start = int(np.flatnonzero(cut)[0])            # parcours depuis une coupure : chaque morceau d'un seul tenant
+        order = np.r_[start:len(lp), 0:start]
+        run = []
+        for j in order:
+            if cut[j]:
+                if len(run) >= 1:
+                    seeds.append([(int(i), []) for i in run + [int(lp[(run_end + 1) % len(lp)])]])
+                run = []
+            else:
+                run.append(int(lp[j]))
+                run_end = j
+        if run:
+            seeds.append([(int(i), []) for i in run + [int(lp[(run_end + 1) % len(lp)])]])
+    return [sd for sd in seeds if len(sd) >= 2], has_cut
+
+
+def strip_lines(zm, width=NOZZLE_WIDTH, overlap=0.2, order="outside_in", d_edge=None, cut_segments=None, **_):
+    """Cordons d'une bande etroite (dessus du bastingage) a distance constante de ses VRAIS bords seulement : aux
+    coupures entre zones (bandes de moments, rognage), les cordons s'arretent net au lieu d'y faire demi-tour, et
+    ceux de la zone voisine les prolongent bout a bout (limite #100). Sans coupure : `concentric_conform`."""
+    cuts = np.zeros((0, 2, 3)) if cut_segments is None else np.asarray(cut_segments, float).reshape(-1, 2, 3)
+    seeds, has_cut = real_boundary_seeds(zm, cuts)
+    if not has_cut or not seeds:
+        return concentric_conform(zm, width, overlap, order, d_edge)
+    d_real = zm.distance_to_curves(seeds)
+    d = zm.distance_to_boundary() if d_edge is None else d_edge
+    return _nested(zm, d_real, first_level(width, overlap), width, overlap, order, d, clip=False)
+
+
 def zone_center(zm, d_edge):
     """Centre d'une zone : sommet le plus loin du bord."""
     return int(np.argmax(d_edge))
@@ -172,7 +227,7 @@ def parallel_lines(zm, width, overlap, angle_deg, aligned, d_edge):
 
 
 PLANAR_MIN_GRADIENT = float(np.cos(np.radians(20.0)))   # pente de la surface le long de m au plus 20 deg ...
-PLANAR_MIN_AREA = 0.95                                    # ... sur 95 % de l'aire de la zone
+PLANAR_MIN_AREA = 0.85     # ... sur 85 % de l'aire de la zone (le bord arrondi d'un dessus plat est couvert par le cordon de bord)
 
 
 def _plane_spacing(zm, m):

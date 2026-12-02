@@ -1562,8 +1562,12 @@
   },
   "SkinParams": {
    "additionalProperties": false,
-   "description": "SkinParams(thickness: 'float' = 0.2, pattern: 'str' = 'rectilinear', head_tolerance_deg: 'float' = 45.0, trim_radius: 'float' = 2.0, max_iter: 'int' = 8, loop_sampling: 'float' = 2.0, exclusion_rounds: 'int' = 3, plate_radius: 'Optional[float]' = None, face_sample: 'Optional[int]' = None, head_sample_spacing: 'float' = 5.0, workers: 'Optional[int]' = None, stair_min_deg: 'Optional[float]' = 2.0, stair_max_deg: 'Optional[float]' = 80.0, proxy_loop: 'bool' = True, latest_band: 'bool' = False, conf",
+   "description": "SkinParams(thickness: 'float' = 0.2, pattern: 'str' = 'auto', head_tolerance_deg: 'float' = 45.0, trim_radius: 'float' = 2.0, max_iter: 'int' = 8, loop_sampling: 'float' = 2.0, exclusion_rounds: 'int' = 3, plate_radius: 'Optional[float]' = None, face_sample: 'Optional[int]' = None, head_sample_spacing: 'float' = 5.0, workers: 'Optional[int]' = None, stair_min_deg: 'Optional[float]' = 2.0, stair_max_deg: 'Optional[float]' = 80.0, proxy_loop: 'bool' = True, latest_band: 'bool' = True, body_margin:",
    "properties": {
+    "body_margin": {
+     "default": true,
+     "type": "boolean"
+    },
     "conform_clearance": {
      "default": 1.5,
      "type": "number"
@@ -1602,8 +1606,12 @@
      "default": 45.0,
      "type": "number"
     },
+    "island_area": {
+     "default": 15.0,
+     "type": "number"
+    },
     "latest_band": {
-     "default": false,
+     "default": true,
      "type": "boolean"
     },
     "loop_sampling": {
@@ -1615,7 +1623,7 @@
      "type": "integer"
     },
     "pattern": {
-     "default": "rectilinear",
+     "default": "auto",
      "type": "string"
     },
     "plate_radius": {
@@ -2223,5 +2231,5 @@
  },
  "title": "Apex engine parameters",
  "type": "object",
- "x-apex-contract": 16
+ "x-apex-contract": 17
 }
