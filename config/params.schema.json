@@ -1207,6 +1207,7 @@
       "native_fill": true,
       "native_layer": true,
       "nozzle_width": 0.4,
+      "on_layer": false,
       "out_of_plane_interpolation_power": 2.0,
       "run_split_min_amplitude": 0.05,
       "run_split_min_slope_deg": 20.0,
@@ -1807,6 +1808,10 @@
     "nozzle_width": {
      "default": 0.4,
      "type": "number"
+    },
+    "on_layer": {
+     "default": false,
+     "type": "boolean"
     },
     "out_of_plane_interpolation_power": {
      "anyOf": [

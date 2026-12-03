@@ -66,6 +66,7 @@ from element_ardor.step5d_planar_sections import PlanarSectionParams, run as pla
 from element_ardor.step5_progress import layers_stage_bounds
 from element_ardor.step4_planar import PlanarParams
 from element_ardor.step6_toolpath2d import Step6Params, run as toolpath2d_run
+from element_ardor.step6_on_layer import stage as on_layer_stage
 from element_ardor.step7_scheduling import Step7Params, run as scheduling_run
 from element_ardor.step8_machine_toolpath import Step8Params, gradient_direction_field, run as machine_toolpath_run
 from element_ardor.step8b_travel_routing import TravelRoutingParams, route_long_travels
@@ -496,6 +497,7 @@ def _toolpath2d_stage(params: PipelineParams, tet_mesh, scalar_field, layers, me
               f" zone(s) gardee(s), {len(skin_result.excluded_zones)} retiree(s), propre={skin_result.clean}")
     else:
         layers = toolpath2d_run(layers, mesh_data, overhang_map, _effective_toolpath2d_params(params))
+    layers = on_layer_stage(layers, tet_mesh, scalar_field) if params.toolpath2d.on_layer else layers
     return layers, skin_result
 
 

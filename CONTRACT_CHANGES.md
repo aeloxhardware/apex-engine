@@ -4,6 +4,11 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Ajout compatible (2026-12-03, alpha-0.2.3.1.14.12.0.340) : le numero du contrat NE CHANGE PAS
+- `toolpath2d.on_layer` (nouveau, booleen, defaut `false`) : pose les parois interieures, le remplissage et les ponts
+  sur l'isosurface de leur couche au lieu de la hauteur interpolee depuis les contours (limite #101). Defaut : G-code
+  inchange. Ce que l'interface doit faire : `pnpm schema:sync` si elle veut exposer l'option ; rien sinon.
+
 ## Contrat 17 (2026-12-02) : le numero passe de 16 a 17 (G-code du lissage change)
 - `skin.pattern` : defaut `"auto"` (etait `"rectilinear"`) : cordons le long des vrais bords sur les surfaces etroites,
   lignes droites en phase ailleurs (limite #100). Les zones presque planes sont coupees par des plans (lignes droites).

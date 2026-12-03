@@ -159,3 +159,6 @@ class Step6Params:
     # radiaux tires au hasard. Graine fixe : resultat reproductible.
     spiral_randomization_threshold: float = 0.5
     spiral_seed: int = 0
+    # Pose les points generes (parois interieures, remplissage, ponts) sur leur isosurface au lieu de la hauteur
+    # interpolee depuis les contours (`element_ardor/step6_on_layer.py`, limite #101). False : comportement historique.
+    on_layer: bool = False
