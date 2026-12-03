@@ -69,3 +69,4 @@ Les numéros sont ceux cités partout dans le code (`limite #NN`). Mesures chiff
 | [98](098.md) | Machine XYZAB : deux jeux d'angles pour une même direction de buse, demi-tours de tête dans le G-code (pivot jusqu'à 40 mm sous le plateau), un seul jeu continu (2026-11-29, contrat 15) |
 | [99](099.md) | Lissage non planaire sur la XYZAB : tête des passes verticale jusqu'à 60° (comme Aeolis), toit lissé quand l'éventail le rend non parallèle, partition 151 → 95 s, actif par défaut dans l'interface (2026-12-02, contrat 16) |
 | [100](100.md) | Lissage non planaire irrégulier : lignes droites sur les zones planes, cordons de bande le long des vrais bords, un seul toit (bande la plus tardive, îlots rattachés), retrait des cordons du corps (2026-12-02, contrat 17) |
+| [101](101.md) | Étape 6 : parois intérieures et remplissage pas posés sur leur couche (hauteur interpolée depuis les contours), première source de matière flottante sur death, 2026-12-03, non corrigé |
