@@ -4,6 +4,10 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Changement compatible (2026-12-03, alpha-0.2.3.1.14.12.1.342) : le numero du contrat NE CHANGE PAS
+- `toolpath2d.on_layer=true` recoupe desormais les trajets poses et n'imprime pas les segments en marche (limite #101) :
+  le G-code de l'option change, celui par defaut (`false`) non. Aucun champ ajoute ni retire. L'interface : rien a faire.
+
 ## Ajout compatible (2026-12-03, alpha-0.2.3.1.14.12.0.340) : le numero du contrat NE CHANGE PAS
 - `toolpath2d.on_layer` (nouveau, booleen, defaut `false`) : pose les parois interieures, le remplissage et les ponts
   sur l'isosurface de leur couche au lieu de la hauteur interpolee depuis les contours (limite #101). Defaut : G-code

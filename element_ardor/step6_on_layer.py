@@ -2,10 +2,18 @@
 
 L'etape 6 donne aux points qu'elle genere (parois interieures, remplissage, ponts) une hauteur hors du plan local
 INTERPOLEE depuis les contours de la couche. Sur une couche courbe, l'interieur s'en ecarte : sur death, 53 % des points
-de remplissage etaient a plus de 0,3 mm de leur isosurface (p95 1,7 mm), et ces points faisaient 78 % de la matiere
-flottante. Cette passe deplace chacun de ces points le long de la normale du repere de sa couche jusqu'a phi = isovaleur
-de la couche (quelques pas de Newton), en ne touchant que la 3e colonne (offset) de `Layer.toolpath_2d` : (u, v) et
-donc le dessin 2D sont inchanges. La paroi exterieure (contour lui-meme, exacte, limite #31) n'est jamais deplacee.
+de remplissage etaient a plus de 0,3 mm de leur isosurface (p95 1,7 mm). Cette passe deplace chacun de ces points le
+long de la normale du repere de sa couche jusqu'a phi = isovaleur de la couche (quelques pas de Newton), en ne touchant
+que la 3e colonne (offset) de `Layer.toolpath_2d` : le dessin 2D (u, v) est inchange. La paroi exterieure (contour
+lui-meme, exacte, limite #31) n'est jamais deplacee.
+
+Deux garde-fous (`OnLayerOptions`, 2026-12-03) :
+- `resample` : un segment droit entre deux points poses sur une couche courbe est une CORDE, qui s'enfonce dans la
+  couche precedente ou passe au-dessus du vide. Les trajets sont d'abord recoupes (`max_segment`), puis chaque milieu de
+  segment encore a plus de `chord_tolerance` de la couche est insere et pose a son tour.
+- `split_steps` : un point que Newton ne sait pas poser (normale presque tangente, deplacement borne) reste a sa hauteur
+  interpolee, d'ou une marche dans le trajet. Les segments touchant un tel point, ou dont la pente hors du plan depasse
+  `max_step_slope`, ne sont pas imprimes : le trajet est coupe en morceaux.
 """
 from __future__ import annotations
 
@@ -18,42 +26,70 @@ from core import line_types
 from core.mesh_types import Layer, ScalarField, TetMesh
 
 
+@dataclass(frozen=True)
+class OnLayerOptions:
+    iterations: int = 4             # pas de Newton
+    max_shift: float = 3.0          # mm, deplacement maximal d'un point
+    tolerance: float = 0.02         # mm, rapport seulement
+    resample: bool = True           # recouper les trajets et poser les milieux de corde
+    max_segment: float = 1.0        # mm (dans le plan du repere) avant la pose
+    chord_tolerance: float = 0.05   # mm, ecart maximal d'un milieu de segment a la couche
+    refine_passes: int = 3
+    min_segment: float = 0.1        # mm, on ne recoupe pas en dessous
+    split_steps: bool = True        # ne pas imprimer les segments en marche
+    drop_tolerance: float = 0.1     # mm, point non pose au-dela
+    max_step_slope: float = 2.0     # |d offset| / d(u, v) maximal d'un segment imprime
+
+
 @dataclass
 class OnLayerReport:
-    points: int = 0               # points deplaces (candidats)
+    points: int = 0               # points poses (candidats, apres recoupe)
     unresolved: int = 0           # encore a plus de `tolerance` de leur couche apres les pas de Newton
     clamped: int = 0              # deplacement borne par `max_shift`
     median_shift: float = 0.0     # mm
+    inserted: int = 0             # points ajoutes par la recoupe
+    dropped_mm: float = 0.0       # longueur (plan du repere) des segments retires par `split_steps`
 
 
-def run(layers: list[Layer], tet_mesh: TetMesh, field: ScalarField, iterations: int = 4, max_shift: float = 3.0,
-        tolerance: float = 0.02) -> tuple[list[Layer], OnLayerReport]:
+@dataclass
+class _Paths:
+    """Polylignes candidates, a plat : `owner[i] = (couche, polyligne)`, `polys[i]` (n, C), et par polyligne le repere
+    (origine, u, v, normale) et l'isovaleur."""
+    owner: list
+    polys: list
+    frames: list
+    targets: list
+
+
+def run(layers: list[Layer], tet_mesh: TetMesh, field: ScalarField,
+        options: OnLayerOptions = OnLayerOptions()) -> tuple[list[Layer], OnLayerReport]:
     """Couches dont les points generes sont poses sur leur isosurface. Pure : les couches d'entree ne sont pas
-    modifiees. `max_shift` (mm) borne le deplacement total d'un point ; `tolerance` (mm) ne sert qu'au rapport."""
+    modifiees."""
     report = OnLayerReport()
-    rows = _candidates(layers)
-    if rows is None:
+    paths = _candidates(layers)
+    if not paths.polys:
         return list(layers), report
-    lifted, normal, target, owner = rows
     probe = _Probe(tet_mesh, field)
-    shift = np.zeros(len(lifted))
-    for _ in range(iterations):
-        phi, grad = probe(lifted + shift[:, None] * normal)
-        slope = np.einsum("ij,ij->i", grad, normal)
-        steep = np.abs(slope) >= 0.2 * np.linalg.norm(grad, axis=1)        # normale presque tangente : pas de pas
-        step = np.where(steep, (target - phi) / np.where(steep, slope, 1.0), 0.0)
-        shift = np.clip(shift + step, -max_shift, max_shift)
-    phi, grad = probe(lifted + shift[:, None] * normal)
-    residual = np.abs(phi - target) / np.maximum(np.linalg.norm(grad, axis=1), 1e-12)
-    report.points, report.unresolved = len(lifted), int((residual > tolerance).sum())
-    report.clamped = int((np.abs(shift) >= max_shift - 1e-9).sum())
-    report.median_shift = float(np.median(np.abs(shift))) if len(shift) else 0.0
-    return _apply(layers, owner, shift), report
+    if options.resample:
+        paths.polys = [_densify(p, options.max_segment) for p in paths.polys]
+    before = sum(len(p) for p in paths.polys)
+    shift, residual = _place(paths, probe, [np.ones(len(p), bool) for p in paths.polys], options)
+    total_shift = shift
+    if options.resample:
+        residual = _refine(paths, probe, residual, options)
+    report.inserted = sum(len(p) for p in paths.polys) - before
+    flat_res = np.concatenate(residual)
+    report.points, report.unresolved = len(flat_res), int((flat_res > options.tolerance).sum())
+    report.clamped = int((np.abs(total_shift) >= options.max_shift - 1e-9).sum())
+    report.median_shift = float(np.median(np.abs(total_shift))) if len(total_shift) else 0.0
+    pieces = [[p] for p in paths.polys]
+    if options.split_steps:
+        pieces, report.dropped_mm = _split(paths.polys, residual, options)
+    return _apply(layers, paths.owner, pieces), report
 
 
-def _candidates(layers: list[Layer]):
-    """Points a poser : (positions 3D, normale du repere, isovaleur, (couche, polyligne, debut, fin))."""
-    lifted, normal, target, owner = [], [], [], []
+def _candidates(layers: list[Layer]) -> _Paths:
+    paths = _Paths([], [], [], [])
     for li, layer in enumerate(layers):
         if layer.isovalue is None or not layer.toolpath_2d or layer.toolpath_kinds is None:
             continue
@@ -66,26 +102,142 @@ def _candidates(layers: list[Layer]):
             poly = np.asarray(poly, dtype=float)
             if kind in (line_types.WALL_OUTER, line_types.SKIN) or poly.ndim != 2 or poly.shape[1] < 3 or not len(poly):
                 continue
-            lifted.append(origin + poly[:, 0:1] * u + poly[:, 1:2] * v + poly[:, 2:3] * n)
-            normal.append(np.broadcast_to(n, (len(poly), 3)))
-            target.append(np.full(len(poly), float(layer.isovalue)))
-            owner.append((li, pi, len(poly)))
-    if not lifted:
-        return None
-    return np.concatenate(lifted), np.concatenate(normal), np.concatenate(target), owner
+            paths.owner.append((li, pi))
+            paths.polys.append(poly.copy())
+            paths.frames.append((origin, u, v, n))
+            paths.targets.append(float(layer.isovalue))
+    return paths
 
 
-def _apply(layers: list[Layer], owner: list, shift: np.ndarray) -> list[Layer]:
+def _densify(poly: np.ndarray, max_segment: float) -> np.ndarray:
+    """Points ajoutes (interpolation lineaire de toutes les colonnes) pour qu'aucun segment ne depasse `max_segment`
+    dans le plan (u, v)."""
+    if len(poly) < 2:
+        return poly
+    length = np.linalg.norm(np.diff(poly[:, :2], axis=0), axis=1)
+    cuts = np.maximum(1, np.ceil(length / max_segment).astype(int))
+    if (cuts == 1).all():
+        return poly
+    seg = np.repeat(np.arange(len(length)), cuts)
+    t = (np.arange(cuts.sum()) - np.repeat(np.cumsum(cuts) - cuts, cuts)) / cuts[seg]
+    out = poly[seg] + (poly[seg + 1] - poly[seg]) * t[:, None]
+    return np.vstack([out, poly[-1:]])
+
+
+def _lift(paths: _Paths, masks: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Positions 3D, normales et isovaleurs des points selectionnes par `masks` (une par polyligne)."""
+    pos, nrm, tgt = [], [], []
+    for poly, (o, u, v, n), c, m in zip(paths.polys, paths.frames, paths.targets, masks):
+        q = poly[m]
+        pos.append(o + q[:, 0:1] * u + q[:, 1:2] * v + q[:, 2:3] * n)
+        nrm.append(np.broadcast_to(n, (len(q), 3)))
+        tgt.append(np.full(len(q), c))
+    return np.concatenate(pos), np.concatenate(nrm), np.concatenate(tgt)
+
+
+def _place(paths: _Paths, probe: "_Probe", masks: list, options: OnLayerOptions):
+    """Pose (Newton le long de la normale) des points selectionnes ; met a jour leur offset en place. Rend les
+    deplacements des points poses et, par polyligne, le residu (mm) des points poses (0 ailleurs, inf si borne)."""
+    lifted, normal, target = _lift(paths, masks)
+    shift = np.zeros(len(lifted))
+    for _ in range(options.iterations):
+        phi, grad = probe(lifted + shift[:, None] * normal)
+        slope = np.einsum("ij,ij->i", grad, normal)
+        steep = np.abs(slope) >= 0.2 * np.linalg.norm(grad, axis=1)        # normale presque tangente : pas de pas
+        step = np.where(steep, (target - phi) / np.where(steep, slope, 1.0), 0.0)
+        shift = np.clip(shift + step, -options.max_shift, options.max_shift)
+    phi, grad = probe(lifted + shift[:, None] * normal)
+    res = np.abs(phi - target) / np.maximum(np.linalg.norm(grad, axis=1), 1e-12)
+    res = np.where(np.abs(shift) >= options.max_shift - 1e-9, np.inf, res)  # borne : non pose
+    residual, start = [], 0
+    for poly, m in zip(paths.polys, masks):
+        k = int(m.sum())
+        poly[m, 2] += shift[start:start + k]
+        r = np.zeros(len(poly))
+        r[m] = res[start:start + k]
+        residual.append(r)
+        start += k
+    return shift, residual
+
+
+def _refine(paths: _Paths, probe: "_Probe", residual: list, options: OnLayerOptions) -> list:
+    """Insere et pose les milieux de segment encore a plus de `chord_tolerance` de la couche."""
+    for _ in range(options.refine_passes):
+        mids = []
+        for poly in paths.polys:
+            mids.append(0.5 * (poly[1:] + poly[:-1]) if len(poly) > 1 else poly[:0])
+        saved = paths.polys
+        paths.polys = mids
+        pos, _, tgt = _lift(paths, [np.ones(len(m), bool) for m in mids])
+        if not len(pos):
+            paths.polys = saved
+            break
+        phi, grad = probe(pos)
+        far = np.abs(phi - tgt) / np.maximum(np.linalg.norm(grad, axis=1), 1e-12) > options.chord_tolerance
+        paths.polys = saved
+        want, start = [], 0
+        for poly, m in zip(saved, mids):
+            seg_len = np.linalg.norm(np.diff(poly[:, :2], axis=0), axis=1) if len(poly) > 1 else np.zeros(0)
+            want.append(far[start:start + len(m)] & (seg_len > options.min_segment))
+            start += len(m)
+        if not any(w.any() for w in want):
+            break
+        new_polys, new_res, masks = [], [], []
+        for poly, m, w, r in zip(saved, mids, want, residual):
+            at = np.flatnonzero(w) + 1
+            new_polys.append(np.insert(poly, at, m[w], axis=0))
+            new_res.append(np.insert(r, at, 0.0))
+            mask = np.zeros(len(poly) + len(at), bool)
+            mask[at + np.arange(len(at))] = True
+            masks.append(mask)
+        paths.polys = new_polys
+        _, placed = _place(paths, probe, masks, options)
+        residual = [np.where(mk, p, r) for mk, p, r in zip(masks, placed, new_res)]
+    return residual
+
+
+def _split(polys: list, residual: list, options: OnLayerOptions) -> tuple[list, float]:
+    """Morceaux imprimes de chaque polyligne : sans les segments qui touchent un point non pose ni ceux en marche."""
+    out, dropped = [], 0.0
+    for poly, r in zip(polys, residual):
+        if len(poly) < 2:
+            out.append([poly])
+            continue
+        d2 = np.linalg.norm(np.diff(poly[:, :2], axis=0), axis=1)
+        bad_pt = r > options.drop_tolerance
+        bad = bad_pt[1:] | bad_pt[:-1] | (np.abs(np.diff(poly[:, 2])) > options.max_step_slope * d2 + 0.05)
+        if not bad.any():
+            out.append([poly])
+            continue
+        dropped += float(d2[bad].sum())
+        pieces, s = [], 0
+        for i in np.flatnonzero(bad):
+            if i + 1 - s >= 2:
+                pieces.append(poly[s:i + 1])
+            s = i + 1
+        if len(poly) - s >= 2:
+            pieces.append(poly[s:])
+        out.append(pieces)
+    return out, dropped
+
+
+def _apply(layers: list[Layer], owner: list, pieces: list) -> list[Layer]:
+    """Remplace chaque polyligne candidate par ses morceaux (type de ligne et couleur recopies)."""
     out = list(layers)
-    paths = {}
-    start = 0
-    for li, pi, count in owner:
-        if li not in paths:
-            paths[li] = [np.asarray(p, dtype=float).copy() for p in layers[li].toolpath_2d]
-        paths[li][pi][:, 2] += shift[start:start + count]
-        start += count
-    for li, polys in paths.items():
-        out[li] = replace(layers[li], toolpath_2d=polys)
+    by_layer: dict[int, dict[int, list]] = {}
+    for (li, pi), parts in zip(owner, pieces):
+        by_layer.setdefault(li, {})[pi] = parts
+    for li, repl in by_layer.items():
+        layer = layers[li]
+        polys, kinds, colors = [], [], [] if layer.segment_colors is not None else None
+        for pi, (poly, kind) in enumerate(zip(layer.toolpath_2d, layer.toolpath_kinds)):
+            parts = repl.get(pi, [np.asarray(poly, dtype=float).copy()])
+            polys.extend(parts)
+            kinds.extend([kind] * len(parts))
+            if colors is not None:
+                colors.extend([layer.segment_colors[pi]] * len(parts))
+        out[li] = replace(layer, toolpath_2d=polys, toolpath_kinds=kinds,
+                          **({"segment_colors": colors} if colors is not None else {}))
     return out
 
 
@@ -128,9 +280,11 @@ class _Probe:
         return phi, grad
 
 
-def stage(layers: list[Layer], tet_mesh: TetMesh, field: ScalarField) -> list[Layer]:
+def stage(layers: list[Layer], tet_mesh: TetMesh, field: ScalarField,
+          options: OnLayerOptions = OnLayerOptions()) -> list[Layer]:
     """Etape 6b vue de l'orchestrateur : la passe et sa ligne de journal."""
-    layers, report = run(layers, tet_mesh, field)
-    print(f"[main]   points poses sur leur couche : {report.points}, deplacement median {report.median_shift:.3f} mm, "
-          f"{report.unresolved} hors tolerance, {report.clamped} bornes")
+    layers, report = run(layers, tet_mesh, field, options)
+    print(f"[main]   points poses sur leur couche : {report.points} (+{report.inserted} recoupe), deplacement median "
+          f"{report.median_shift:.3f} mm, {report.unresolved} hors tolerance, {report.clamped} bornes, "
+          f"{report.dropped_mm:.0f} mm retires en marche")
     return layers
