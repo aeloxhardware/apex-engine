@@ -297,6 +297,7 @@ def route_long_travels(
     boundary_indices = set(_travel_boundaries(points))
 
     routed_points: list[ToolpathPoint] = []
+    source: list[int] = []          # point d'origine de chaque point route (un point intermediaire : sa destination)
     diagnostics: list[TravelRoutingDiagnostic] = []
     last_grown_idx = 0
 
@@ -306,6 +307,7 @@ def route_long_travels(
 
         if i not in boundary_indices or i == 0:
             routed_points.append(point)
+            source.append(i)
             continue
 
         start = points[i - 1].position
@@ -313,6 +315,7 @@ def route_long_travels(
         travel_length = float(np.linalg.norm(end - start))
         if travel_length <= params.length_threshold:
             routed_points.append(point)
+            source.append(i)
             continue
 
         chosen_path, diagnostic = _route_one_travel(ctx, i, point, start, end, travel_length)
@@ -321,6 +324,11 @@ def route_long_travels(
         travel_feedrate = points[i - 1].feedrate
         for intermediate_position in chosen_path[:-1]:
             routed_points.append(_make_intermediate_point(intermediate_position, point, travel_feedrate))
+            source.append(i)
         routed_points.append(point)
+        source.append(i)
 
-    return ToolpathMachine(points=routed_points), diagnostics
+    ids = toolpath.layer_ids
+    layer_ids = (np.asarray(ids)[np.asarray(source, dtype=np.int64)]
+                 if ids is not None and len(ids) == len(points) and source else None)
+    return ToolpathMachine(points=routed_points, layer_ids=layer_ids), diagnostics

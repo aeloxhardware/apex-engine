@@ -2047,6 +2047,10 @@
      "default": 2.5,
      "type": "number"
     },
+    "previous_layers_only": {
+     "default": true,
+     "type": "boolean"
+    },
     "tool_axis_check": {
      "default": true,
      "type": "boolean"

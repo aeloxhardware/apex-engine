@@ -162,3 +162,15 @@ def test_extrusion_points_are_preserved_unchanged():
     assert len(extrusion_points_before) == len(extrusion_points_after)
     for before, after in zip(extrusion_points_before, extrusion_points_after):
         assert np.allclose(before.position, after.position)
+
+
+def test_routing_keeps_layer_ids_aligned():
+    """`layer_ids` survit au routage (limite #101) : un point intermediaire prend la couche de sa destination."""
+    points = [_point([0, 0, 0]), _point([1, 0, 0]), _point([50, 0, 0.2], extrusion=0.0), _point([51, 0, 0.2])]
+    toolpath = ToolpathMachine(points=points, layer_ids=np.array([3, 3, 4, 4]))
+    params = TravelRoutingParams(length_threshold=5.0, lift_height=3.0, traverse_samples=2)
+    routed, _ = route_long_travels(toolpath, _machine_no_rotation(), _default_sim_params(), params)
+    assert len(routed.layer_ids) == len(routed.points) > len(points)
+    assert list(routed.layer_ids[:2]) == [3, 3] and set(routed.layer_ids[2:]) == {4}
+    assert route_long_travels(ToolpathMachine(points=points), _machine_no_rotation(), _default_sim_params(),
+                              params)[0].layer_ids is None

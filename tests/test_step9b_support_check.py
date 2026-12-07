@@ -405,3 +405,39 @@ def test_support_test_matches_step9_distance_primitive():
 
     # Meme point, mais une hauteur de recherche trop courte pour l'atteindre.
     assert not _has_support_below(index, probe, horizontal_radius=1.0, vertical_height=0.25)
+
+
+def _flat_layer_over_void(layer_ids):
+    """Une couche plate de trois lignes voisines a z = 5 mm, rien dessous : la ligne d'avant est plus basse de
+    0,001 mm (hauteurs interpolees bruitees, limite #101)."""
+    pts = [_point(0.0, 0.0, 5.0), _point(2.0, 0.0, 5.0),
+           _point(2.0, 0.4, 5.001, 0.0), _point(0.0, 0.4, 5.001),
+           _point(0.0, 0.8, 5.002, 0.0), _point(2.0, 0.8, 5.002)]
+    return ToolpathMachine(points=pts, layer_ids=layer_ids)
+
+
+def test_same_layer_neighbour_is_not_support():
+    """Matiere de la MEME couche, imprimee juste avant et a peine plus basse : pas un appui."""
+    report = support_check_run(_flat_layer_over_void(np.zeros(6, dtype=int)), _machine(), LAYER_HEIGHT, PLATFORM_Z,
+                               SupportCheckParams())
+    assert len(report.events) == 4                                     # tous les points deposes de la couche
+    old = support_check_run(_flat_layer_over_void(np.zeros(6, dtype=int)), _machine(), LAYER_HEIGHT, PLATFORM_Z,
+                            SupportCheckParams(previous_layers_only=False))
+    assert len(old.events) < len(report.events)                       # l'ancien critere s'y laissait prendre
+
+
+def test_previous_layer_still_supports():
+    """Trois couches empilees (une ligne chacune) : la couche precedente reste un appui."""
+    pts = [_point(0.0, 0.0, 0.0), _point(1.0, 0.0, 0.0), _point(1.0, 0.0, 0.2), _point(0.0, 0.0, 0.2),
+           _point(0.0, 0.0, 0.4), _point(1.0, 0.0, 0.4)]
+    report = support_check_run(ToolpathMachine(points=pts, layer_ids=np.array([0, 0, 1, 1, 2, 2])), _machine(),
+                               LAYER_HEIGHT, PLATFORM_Z, SupportCheckParams())
+    assert report.events == []
+
+
+def test_without_layer_ids_all_prior_material_counts():
+    """Trajectoire sans `layer_ids` (relue) : comportement historique."""
+    a = support_check_run(_flat_layer_over_void(None), _machine(), LAYER_HEIGHT, PLATFORM_Z, SupportCheckParams())
+    b = support_check_run(_flat_layer_over_void(None), _machine(), LAYER_HEIGHT, PLATFORM_Z,
+                          SupportCheckParams(previous_layers_only=False))
+    assert len(a.events) == len(b.events)

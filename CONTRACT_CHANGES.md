@@ -4,6 +4,12 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Ajout compatible (2026-12-07, alpha-0.2.3.1.14.12.2.344) : le numero du contrat NE CHANGE PAS
+- `support_check.previous_layers_only` (nouveau, booleen, defaut `true`) : l'etape 9b ne compte plus comme appui la
+  matiere de la couche du point (limite #102). Diagnostic seulement : G-code inchange. Les chiffres de matiere sans
+  appui rapportes changent (plus eleves sur les couches courbes). L'interface : `pnpm schema:sync` si elle expose
+  l'option ; rien sinon.
+
 ## Changement compatible (2026-12-03, alpha-0.2.3.1.14.12.1.342) : le numero du contrat NE CHANGE PAS
 - `toolpath2d.on_layer=true` recoupe desormais les trajets poses et n'imprime pas les segments en marche (limite #101) :
   le G-code de l'option change, celui par defaut (`false`) non. Aucun champ ajoute ni retire. L'interface : rien a faire.

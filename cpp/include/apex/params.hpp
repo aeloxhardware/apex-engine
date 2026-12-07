@@ -240,6 +240,7 @@ struct SupportCheckParams {
     double grid_cell_size_multiplier{1.0};
     int direction_candidate_count{26};
     bool tool_axis_check{true};
+    bool previous_layers_only{true};
 };
 
 struct SkinParams {

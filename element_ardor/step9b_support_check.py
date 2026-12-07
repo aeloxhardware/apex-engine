@@ -171,6 +171,12 @@ class SupportCheckParams:
     # vertical. Aucun effet sur la trajectoire.
     tool_axis_check: bool = True
 
+    # Appui cherche dans les seules couches PRECEDENTES (limite #101, 2026-12-07) : l'index de la matiere imprimee
+    # s'arrete au debut de la couche du point teste (suite contigue de meme `ToolpathMachine.layer_ids` et meme
+    # `is_skin`). Sans cela, la ligne voisine de la MEME couche, imprimee juste avant et plus basse de 0,001 mm,
+    # « soutenait » le point. Sans `layer_ids` (trajectoire relue, tests) : toute la matiere anterieure, comme avant.
+    previous_layers_only: bool = True
+
 
 def _search_aabb_below(
     position: np.ndarray, horizontal_radius: float, vertical_height: float
@@ -311,12 +317,26 @@ def _candidate_directions(machine_profile: MachineProfile, params: SupportCheckP
     return np.vstack([up.reshape(1, 3), composed_rotation_directions(rotation_axes, up, samples_per_axis)])
 
 
+def _layer_starts(toolpath: ToolpathMachine, params: SupportCheckParams) -> Optional[np.ndarray]:
+    """Pour chaque point, indice du premier point de sa couche (suite contigue de meme `layer_ids` et meme
+    `is_skin`) : la matiere a partir de cet indice n'appuie pas le point. `None` si l'option est coupee ou si la
+    trajectoire n'a pas de `layer_ids` alignes."""
+    ids, points = toolpath.layer_ids, toolpath.points
+    if not params.previous_layers_only or ids is None or len(ids) != len(points) or not len(points):
+        return None
+    ids = np.asarray(ids)
+    skin = np.array([p.is_skin for p in points], dtype=bool)
+    change = np.r_[True, (ids[1:] != ids[:-1]) | (skin[1:] != skin[:-1])]
+    return np.maximum.accumulate(np.where(change, np.arange(len(points)), 0))
+
+
 def _find_unsupported(
     points: list[ToolpathPoint], params: SupportCheckParams, platform_z: Optional[float],
     nozzle_diameter: float, horizontal_radius: float, vertical_height: float,
+    layer_starts: Optional[np.ndarray] = None,
 ) -> tuple[int, list[int]]:
-    """Passe principale : teste chaque point de depot echantillonne contre la matiere strictement anterieure.
-    Retourne `(nombre de points testes, indices non supportes)`."""
+    """Passe principale : teste chaque point de depot echantillonne contre la matiere strictement anterieure (des
+    couches precedentes seulement si `layer_starts`). Retourne `(nombre de points testes, indices non supportes)`."""
     platform_tolerance = params.platform_contact_tolerance_factor * nozzle_diameter
     sample_indices = _sample_point_indices(points, params.path_sampling_step)
     printed_index = _PrintedGeometryIndex(nozzle_diameter, params.grid_cell_size_multiplier)
@@ -327,7 +347,8 @@ def _find_unsupported(
         point = points[point_idx]
         # L'index grossit AVANT le test, comme step9 : il ne contient que la matiere strictement anterieure,
         # jamais le cordon qui se termine au point teste (confondu avec la buse : faux negatif structurel).
-        last_grown_idx = _grow_printed_index_to(printed_index, points, point_idx, last_grown_idx)
+        limit = point_idx if layer_starts is None else int(layer_starts[point_idx])
+        last_grown_idx = _grow_printed_index_to(printed_index, points, limit, last_grown_idx)
         if point.extrusion <= 0.0:
             continue
         tested += 1
@@ -372,13 +393,14 @@ def run(
     vertical_height = params.vertical_search_height_factor * max(float(layer_height_base), 1e-6)
     candidate_directions = _candidate_directions(machine_profile, params)   # UNE SEULE FOIS
 
+    starts = _layer_starts(toolpath, params)
     tested, unsupported_indices = _find_unsupported(
-        points, params, platform_z, nozzle_diameter, horizontal_radius, vertical_height)
+        points, params, platform_z, nozzle_diameter, horizontal_radius, vertical_height, starts)
     along_tool = None
     n_axes = len(machine_profile.rotation_axes or [])
     if params.tool_axis_check and n_axes and all(len(p.axis_angles) == n_axes for p in points):
         along_tool = _find_unsupported_along_tool(points, machine_profile, params, platform_z, horizontal_radius,
-                                                  vertical_height)
+                                                  vertical_height, starts)
     events = _classify_unsupported(
         points,
         unsupported_indices,
@@ -395,7 +417,7 @@ def run(
 
 def _find_unsupported_along_tool(points: list[ToolpathPoint], machine_profile: MachineProfile,
                                  params: SupportCheckParams, platform_z: Optional[float], horizontal_radius: float,
-                                 vertical_height: float) -> list[int]:
+                                 vertical_height: float, layer_starts: Optional[np.ndarray] = None) -> list[int]:
     """Comme `_find_unsupported`, mais l'appui est cherche le long du sens d'impression de CHAQUE point (ses angles,
     `head_directions`), pas a la verticale : une tete inclinee depose son cordon contre le precedent, le long de son
     axe. Meme matiere strictement anterieure, memes rayons."""
@@ -407,7 +429,7 @@ def _find_unsupported_along_tool(points: list[ToolpathPoint], machine_profile: M
     extent = max(horizontal_radius, vertical_height)
     grown, out = 0, []
     for i in _sample_point_indices(points, params.path_sampling_step):
-        grown = _grow_printed_index_to(index, points, i, grown)
+        grown = _grow_printed_index_to(index, points, i if layer_starts is None else int(layer_starts[i]), grown)
         if points[i].extrusion <= 0.0:
             continue
         position = np.asarray(points[i].position, dtype=float)
