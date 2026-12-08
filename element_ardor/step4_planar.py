@@ -62,13 +62,6 @@ class PlanarParams:
     # couches conformes sous les grandes surfaces en pente (`element_ardor/step4_conform.py`, 2026-11-25, limite #92) ;
     # None = aucune (couches planes jusqu'au dessus : toit du Benchy en escalier)
     conform: Optional[ConformParams] = field(default_factory=ConformParams)
-    # mm : sous un dessus (faces tournees vers le haut a moins de `top_angle_deg`), les couches sont planes sur cette
-    # profondeur, sauf au coeur (`core`) d'un vrai surplomb a incliner ; 0 = aucun. Pose par l'orchestrateur quand le
-    # relief facon Aeolis est actif (limite #103) : son modele (couches empilees en colonnes verticales) n'y vaut que
-    # si grad(phi) est vertical.
-    top_depth: float = 0.0
-    top_ramp: float = 2.0            # mm : transition couches planes sous le dessus -> champ melange
-    top_angle_deg: float = 45.0
 
 
 @dataclass(frozen=True)
@@ -288,35 +281,6 @@ def tilt_weight(inputs: FieldInputs, params: PlanarParams, up: np.ndarray, need=
     return w
 
 
-def flatten_under_tops(inputs: FieldInputs, params: PlanarParams, up: np.ndarray, w: np.ndarray,
-                       w_need: np.ndarray) -> np.ndarray:
-    """Poids `w` ramene a 0 (couches planes) a moins de `top_depth` mm d'un dessus, rampe `top_ramp`, sans descendre
-    sous `w_need`, le poids des seuls porte-a-faux : sous un dessus, seule l'inclinaison due aux PONTS est retiree (un
-    pont s'imprime a plat). Le relief facon Aeolis (limite #103) epouse alors le dessus dans des colonnes verticales,
-    comme dans Aeolis. Un dessus au-dessus d'un porte-a-faux (bras en L de 4 mm) garde ses couches inclinees : les
-    aplatir le faisait imprimer a plat dans le vide."""
-    if params.top_depth <= 0.0 or not np.any(w > w_need):
-        return w
-    md = inputs.mesh_data
-    faces = np.asarray(md.faces)
-    v = np.asarray(md.vertices, dtype=float)
-    n = np.asarray(md.face_normals, dtype=float)
-    top = n @ up >= math.cos(math.radians(params.top_angle_deg)) * np.maximum(np.linalg.norm(n, axis=1), 1e-12)
-    if inputs.platform_faces is not None and len(inputs.platform_faces) == len(top):
-        top &= ~np.asarray(inputs.platform_faces, dtype=bool)
-    if not top.any():
-        return w
-    pts, _owner = _sample_faces(v, faces[top], 0.5)
-    tm = inputs.tet_mesh
-    sel = np.flatnonzero(w > w_need)
-    centers = tm.tet_vertices[tm.tetrahedra[sel]].mean(axis=1)
-    dist, _ = cKDTree(pts).query(centers, distance_upper_bound=params.top_depth + params.top_ramp, workers=-1)
-    keep = np.where(np.isfinite(dist), _smoothstep((dist - params.top_depth) / max(params.top_ramp, 1e-9)), 1.0)
-    out = w.copy()
-    out[sel] = np.maximum(w_need[sel], w[sel] * keep)
-    return out
-
-
 def blend(inputs: FieldInputs, values: np.ndarray, params: PlanarParams, solver_params, on_progress=None):
     """(champ, champ d'impression, niveaux) : champ reintegre a partir de la direction melangee, `values` etant le
     champ de la chaleur (par noeud). Le champ d'impression est celui d'avant les couches conformes (il donne l'axe de
@@ -334,8 +298,6 @@ def blend(inputs: FieldInputs, values: np.ndarray, params: PlanarParams, solver_
     if params.lean_deg > 0.0:
         need, sup, bridges = _tilt_geometry(inputs, params, up)
         w = tilt_weight(inputs, params, up, np.vstack([need, bridges]))
-        if params.top_depth > 0.0:
-            w = flatten_under_tops(inputs, params, up, w, tilt_weight(inputs, params, up, need))
         heat = _lean(tm, (need, bridges, sup), heat, w, params, up)
     else:
         w = tilt_weight(inputs, params, up)

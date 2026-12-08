@@ -10,9 +10,9 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
 
 - [x] `ReliefParams.flat_depth` (2 mm) : sous chaque dessus, l'inclinaison due aux ponts est retirée
   (`step4_planar.flatten_under_tops`) ; toit de la cabine du Benchy en une seule peau, dessus épousés 85,6 → 96,9 %.
-- [ ] Arbitrage de l'utilisateur : plafond de la cabine imprimé en pont à plat (sans appui 257 → 427 mm sur le Benchy
-  de l'interface) contre dessus propres (limite #103).
-- [ ] Étape 3 : dernier recours (creuser puis peau) pour les dessus encore penchés (écubiers du Benchy).
+- [x] Arbitrage de l'utilisateur (2026-12-09) : garder l'éventail sous les plafonds ; couches planes sous les dessus
+  retirées du code (limite #103).
+- [ ] Étape 3 : dernier recours (creuser puis peau) pour les dessus encore penchés (toit de la cabine et écubiers du Benchy).
 
 ## 2026-12-08 — Relief façon Element Aeolis intégré dans Ardor (décision de l'utilisateur, limite #103)
 - [x] Étapes 5r et 6r : couches de la chaleur déplacées d'un relief δ, peau parallèle aux dessus, couches écrasées non

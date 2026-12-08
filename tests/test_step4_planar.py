@@ -102,29 +102,3 @@ def test_a_detached_piece_is_placed_at_its_height():
     out = _place_unanchored(tm, np.array([0, 1, 2]), phi, np.array([0.0, 0.0, 1.0]))
     assert np.allclose(out[:4], phi[:4])
     assert np.allclose(out[4:], tm.tet_vertices[4:, 2])               # 1 + (z - 1) : la hauteur
-
-
-def test_layers_are_flat_under_a_top_only_where_a_bridge_tilts_them():
-    """Relief facon Aeolis (limite #103) : sous un dessus, l'inclinaison due a un PONT (eventail, limite #97) est retiree
-    sur `top_depth` mm ; celle d'un porte-a-faux reste (bras en L : l'aplatir l'imprimait a plat dans le vide)."""
-    from dataclasses import replace
-    flat = replace(P.PlanarParams(), top_depth=1.0, top_ramp=0.5)
-    arm = _box([4, 4, 14], [0, 0, 7]).union(_box([16, 4, 3], [6, 0, 15.5]), engine="manifold")
-    inputs = _inputs(_data(arm))
-    need, _sup, bridges = P._tilt_geometry(inputs, flat, UP)
-    w_need = P.tilt_weight(inputs, flat, UP, need)
-    w = P.tilt_weight(inputs, flat, UP, np.vstack([need, bridges]))
-    assert np.array_equal(P.flatten_under_tops(inputs, P.PlanarParams(), UP, w, w_need), w)   # top_depth = 0
-    assert np.all(P.flatten_under_tops(inputs, flat, UP, w, w_need) >= w_need)
-    bridge = trimesh.util.concatenate([_box([3, 6, 10], [-7.5, 0, 5]), _box([3, 6, 10], [7.5, 0, 5])])
-    bridge = bridge.union(_box([18, 6, 2], [0, 0, 11]), engine="manifold")
-    data = _data(bridge)
-    inputs = _inputs(data)
-    need, _sup, bridges = P._tilt_geometry(inputs, flat, UP)
-    assert len(need) == 0 and len(bridges) > 0
-    w = P.tilt_weight(inputs, flat, UP, bridges)
-    out = P.flatten_under_tops(inputs, flat, UP, w, np.zeros(len(w)))
-    tm = data[1]
-    c = tm.tet_vertices[tm.tetrahedra].mean(axis=1)
-    slab = (c[:, 2] > 11.2) & (np.abs(c[:, 0]) < 4.0)          # a moins de 0,8 mm du dessus du pont
-    assert w[slab].max() > 0.5 and np.all(out[slab] == 0.0)
