@@ -4,6 +4,12 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Contrat 19 (2026-12-08) : le numero passe de 18 a 19 (retour au G-code du contrat 17 par defaut)
+- `relief` : defaut `null` (etait actif). L'apercu du Benchy montre des anneaux sur le toit de la cabine et des parois
+  en zigzag aux bords des dessus (limite #103) : le relief redevient une option. Le lissage `skin` envoye par
+  l'interface s'applique de nouveau.
+- Ce que l'interface doit faire : `APEX_CONTRACT_VERSION = 19`, `pnpm schema:sync`.
+
 ## Contrat 18 (2026-12-08) : le numero passe de 17 a 18 (G-code change par defaut)
 - `relief` (nouveau, objet `ReliefParams` ou null, defaut ACTIF) : relief facon Element Aeolis sur les couches de la
   chaleur (limite #103). Sur une machine a portee de buse connue (`nozzle_length`, XYZAB) et une piece a dessus suivis,

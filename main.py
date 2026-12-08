@@ -295,8 +295,10 @@ class PipelineParams:
     # Relief facon Element Aeolis sur les couches de la chaleur (limite #103, decision de l'utilisateur du 2026-12-08) :
     # une peau de couches paralleles a chaque dessus, les couches ecrasees dessous non imprimees, le debit regle par
     # l'epaisseur reelle. Remplace le lissage : `skin` est ignore quand un relief est construit (machine a portee de
-    # buse connue, `nozzle_length`, et au moins un dessus suivi). ACTIF par defaut (contrat 18) ; None = desactive.
-    relief: Optional[ReliefParams] = field(default_factory=ReliefParams)
+    # buse connue, `nozzle_length`, et au moins un dessus suivi). None = desactive (defaut, contrat 19) : actif par
+    # defaut au contrat 18, retire le 2026-12-08 apres l'apercu de l'utilisateur (anneaux sur le toit de la cabine,
+    # parois en zigzag aux bords des dessus, limite #103).
+    relief: Optional[ReliefParams] = None
     # Coque ramenee sur la surface d'origine (step5c, R-030 point 8, palliatif PAL-006 de la limite #86) : ACTIVE par
     # defaut depuis le contrat 4 (2026-11-17 : contours de death p99 0,294 -> 0,017 mm avec TetraNet, 0,032 -> 0,001
     # avec TetGen, 0 a +11 % de duree, tetranet/docs/RAPPORT.md). None = desactive.

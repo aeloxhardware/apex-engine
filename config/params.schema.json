@@ -1103,13 +1103,7 @@
        "type": "null"
       }
      ],
-     "default": {
-      "angle_deg": 45.0,
-      "cell": 0.25,
-      "min_thickness": 0.1,
-      "reach": null,
-      "vertical_tilt_deg": 20.0
-     }
+     "default": null
     },
     "resolution": {
      "default": 1.5,
@@ -2291,5 +2285,5 @@
  },
  "title": "Apex engine parameters",
  "type": "object",
- "x-apex-contract": 18
+ "x-apex-contract": 19
 }

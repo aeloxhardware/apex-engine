@@ -10,7 +10,8 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
 - [x] Étapes 5r et 6r : couches de la chaleur déplacées d'un relief δ, peau parallèle aux dessus, couches écrasées non
   imprimées, débit selon l'épaisseur réelle (porté jusqu'à E du G-code). Remplace le lissage : Benchy de l'interface
   391 s → ~88 s, sans appui −19 %, death −6,5 %, Benchy basse résolution −15 % ; modèles à dessus plats inchangés.
-  Actif par défaut, contrat 18.
+  Actif par défaut au contrat 18, retiré au contrat 19 le même jour : anneaux sur le toit de la cabine, parois en zigzag aux bords (aperçu de l'utilisateur).
+- [ ] Toit de la cabine pas suivi jusqu'au bout (anneaux) ; parois coupées en zigzag par l'écrasement aux bords des dessus.
 - [ ] Plafonner le débit (p99 1,25, max ~1,75) si l'impression montre une sous-extrusion.
 - [ ] Îlots flottants en légère hausse (death +29 mm) ; 5e coupé dans les couches du relief ? (prototype : −27 %).
 
