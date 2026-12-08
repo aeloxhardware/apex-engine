@@ -68,6 +68,9 @@ class ZoneSampling:
     # (points (N, 3), rayon) : faces jamais lissees a moins du rayon de ces points (grandes surfaces deja conformes,
     # `element_ardor/step4_conform.py`, et leur bord). None : aucune.
     clear_of: object = None
+    # (points (N, 3), rayon) : SEULES les faces a moins du rayon de ces points sont lissees (dernier recours du relief
+    # facon Aeolis : dessus que le relief n'epouse pas, limite #103). None : toutes.
+    only_near: object = None
 
 
 @dataclass
@@ -285,6 +288,13 @@ def compute(
     if sampling.clear_of is not None and len(sampling.clear_of[0]):
         dist, _i = cKDTree(sampling.clear_of[0]).query(centers, distance_upper_bound=sampling.clear_of[1], workers=-1)
         stairs &= ~np.isfinite(dist)
+    if sampling.only_near is not None:
+        near = np.zeros(len(centers), dtype=bool)
+        if len(sampling.only_near[0]):
+            dist, _i = cKDTree(sampling.only_near[0]).query(centers, distance_upper_bound=sampling.only_near[1],
+                                                           workers=-1)
+            near = np.isfinite(dist)
+        stairs &= near
     status[free & ~stairs] = STATUS_NO_STEPS
     candidates = candidates[stairs[candidates]]
     if face_sample is not None and face_sample < len(candidates):

@@ -108,6 +108,7 @@ class SkinInputs:
     overhang_map: object
     toolpath2d_params: s6.Step6Params
     conform: Optional[object] = None       # `ConformParams` des couches conformes du champ (None : aucune)
+    only_near: Optional[tuple] = None      # (points, rayon) : seules faces lissees (`zones.ZoneSampling.only_near`)
 
 
 class _SkinRun:
@@ -257,7 +258,8 @@ def run(
                                        stair_min_deg=params.stair_min_deg, stair_max_deg=params.stair_max_deg,
                                        contact_deg=params.contact_deg),
                   zones.ZoneSampling(face_sample=params.face_sample, surface=(mesh_data.vertices, mesh_data.faces),
-                                     workers=params.workers, clear_of=_conform_clearance(inputs, params)))
+                                     workers=params.workers, clear_of=_conform_clearance(inputs, params),
+                                     only_near=inputs.only_near))
     _progress.milestone(_BAR_ACCESS[1])
     loop_sim = replace(sim, path_sampling_step=params.loop_sampling)
     full_sim = replace(sim, path_sampling_step=0.0)

@@ -467,18 +467,22 @@ def _toolpath2d_stage(params: PipelineParams, tet_mesh, scalar_field, layers, me
     """Etape 6 (+ 6r : couches du relief). Retourne `(layers, skin_result)`."""
     print("[main] Etape 6/10 - remplissage 2D par couche")
     skin_result = None
-    if params.skin is not None and relief is not None:
-        print("[main]   lissage ignore : le relief facon Aeolis le remplace (limite #103)")
-    if params.skin is not None and relief is None:
+    # avec le relief, le lissage n'est plus qu'un DERNIER RECOURS : sur les seuls dessus que le relief n'epouse pas
+    only_near = None if relief is None else (relief.fallback, step5r_relief.FALLBACK_RADIUS)
+    if params.skin is not None and relief is not None and not len(relief.fallback):
+        print("[main]   lissage ignore : le relief facon Aeolis epouse tous les dessus (limite #103)")
+    if params.skin is not None and (relief is None or len(relief.fallback)):
         # lissage non-planaire (opt-in) : zones, creusement du corps, trajectoires de surface et ordre sont calcules
         # ici, l'etape 6 y est jouee sur les couches creusees ; les passes de lissage sont inserees apres l'etape 8
         skin_result = skin_chain.run(
             skin_chain.SkinInputs(tet_mesh, scalar_field, layers, mesh_data, overhang_map,
                                   _effective_toolpath2d_params(params),
-                                  params.field_solver.planar.conform if params.field_solver.planar else None),
+                                  params.field_solver.planar.conform if params.field_solver.planar else None,
+                                  only_near),
             params.machine_profile, params.collision, params.skin)
         layers = skin_result.layers
-        print(f"[main]   lissage non-planaire : {len([z for z in skin_result.paths if z not in skin_result.excluded_zones])}"
+        print(f"[main]   lissage non-planaire{'' if relief is None else ' (dernier recours du relief)'} : "
+              f"{len([z for z in skin_result.paths if z not in skin_result.excluded_zones])}"
               f" zone(s) gardee(s), {len(skin_result.excluded_zones)} retiree(s), propre={skin_result.clean}")
     else:
         layers = toolpath2d_run(layers, mesh_data, overhang_map, _effective_toolpath2d_params(params))

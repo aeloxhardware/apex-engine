@@ -22,7 +22,7 @@ par ce rapport : 1 hors du relief, la sortie de l'etape 6 y est donc inchangee. 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 import numpy as np
@@ -37,6 +37,7 @@ from element_ardor.step5e_surface_levels import phi_at
 _TOUCH = 1e-4        # |delta| (mm) au-dela duquel un plan est touche par le relief
 _FAR = 1e3           # prolongement lineaire de w(phi) au-dela des isovaleurs, en pas
 _EDGE_CELLS = 2.0     # arete maximale de la surface deformee, en cellules du relief (voir `build`)
+FALLBACK_RADIUS = 1.0  # mm : faces de la surface lissees en dernier recours autour des points `ReliefLayers.fallback`
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,9 @@ class ReliefLayers:
     min_thickness: float
     base_count: int                  # isovaleurs de l'etape 5 (les plans suivants sont au-dessus du champ)
     w_top: float = np.inf            # w du sommet du champ : un plan dont la couche reste au-dessus est vide
+    # points (centres de faces, mm) des dessus que le relief n'epouse pas (champ penche dessous) : DERNIER RECOURS, le
+    # lissage (creusement puis peau, `element_ardor/skin`) y est applique seul (`main._toolpath2d_stage`)
+    fallback: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
 
     def plane(self, isovalue: float) -> Optional[int]:
         """Indice du plan de l'isovaleur, None si elle n'en est pas une (couche hors relief)."""
@@ -217,7 +221,9 @@ def build(tet_mesh: TetMesh, mesh_data: MeshData, field: ScalarField, isovalues:
         return None
     return ReliefLayers(iso=iso_all, planes=planes, relief=rel, active=active, touched=amp.max(axis=0) > _TOUCH,
                         w_iso=w_iso, w_planes=w_planes, min_thickness=params.min_thickness, base_count=len(iso),
-                        w_top=float(np.interp(float(np.max(field.values)), w_iso, w_planes)))
+                        w_top=float(np.interp(float(np.max(field.values)), w_iso, w_planes)),
+                        fallback=(vertices[faces[rel.unfollowed]].mean(axis=1) if rel.unfollowed is not None
+                                  else np.zeros((0, 3))))
 
 
 def reach(params: ReliefParams, machine_profile: Optional[MachineProfile]) -> Optional[float]:

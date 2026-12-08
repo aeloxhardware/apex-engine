@@ -106,6 +106,9 @@ class Relief:
     amp: float
     max_gradient: float           # max |∇δ_k| (pente), sans unité
     patches: int = 0              # nombre de bandes épousées
+    # faces des surfaces à épouser que `followable` a écartées (Element Ardor : champ penché dessous, dernier recours
+    # par creusement et peau, `element_ardor/step5r_relief.py`) ; None sans `followable`
+    unfollowed: np.ndarray | None = None
 
     def _cells(self, x, y):
         x, y = np.asarray(x, float), np.asarray(y, float)
@@ -454,7 +457,11 @@ def build_relief(mesh: trimesh.Trimesh, grid: tuple, planes: np.ndarray, angle_d
         # face la decoupait en morceaux irreguliers, et les couches sortaient du dessus le long des decoupes (toit de
         # cabine du Benchy en labyrinthe, limite #103)
         proj = mesh.area_faces * np.abs(mesh.face_normals[:, 2])
-        patches = [p for p in patches if proj[p][followable[p]].sum() >= _FOLLOWABLE_SHARE * proj[p].sum()]
+        kept = [proj[p][followable[p]].sum() >= _FOLLOWABLE_SHARE * proj[p].sum() for p in patches]
+        flat.unfollowed = np.zeros(len(mesh.faces), dtype=bool)
+        for p, k in zip(patches, kept):
+            flat.unfollowed[p] = not k
+        patches = [p for p, k in zip(patches, kept) if k]
     if not patches:
         return flat
     fine = (np.linspace(xs[0], xs[-1], (len(xs) - 1) * _FINE + 1),
@@ -468,7 +475,7 @@ def build_relief(mesh: trimesh.Trimesh, grid: tuple, planes: np.ndarray, angle_d
     span = amp + float(planes[1] - planes[0])           # δ ∈ [−amp, h/2]
     fine_tgt = _accept_from_the_top(bands, planes, fine_shape, slope * cell, span, min_thickness)
     d = _within_nozzle(fine_tgt, planes, shape, slope, cell, span)
-    return Relief(xs, ys, d, amp, _max_slope(d, xs, ys), count)
+    return Relief(xs, ys, d, amp, _max_slope(d, xs, ys), count, flat.unfollowed)
 
 
 def _max_slope(d: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> float:

@@ -6,7 +6,9 @@ changement de comportement. Les noms restent importables depuis `surface_paths`.
 
 import numpy as np
 import potpourri3d as pp3d
+import shapely
 import trimesh
+from scipy.spatial import Delaunay
 
 
 NOZZLE_WIDTH = 0.4
@@ -25,6 +27,178 @@ REFINE = NOZZLE_WIDTH / 2.0
 # zone du dino a 26 mm) ; en dessous (triangles-aiguilles), le fast marching se
 # degrade (1,1 mm) et la chaleur signee reste la plus sure.
 GOOD_MESH_QUALITY = 0.5      # arete maximale du maillage de calcul (mesure : +-2 % d'espacement)
+
+
+PLANAR_AREA_TOLERANCE = 0.02   # ecart d'aire relatif maximal entre une zone et son remaillage plan
+LOCATE_TOLERANCE = 0.02        # mm : un point a moins de cela d'un triangle projete de la zone est dedans
+PLANAR_MIN_AREA = 25.0         # mm2 : zones plus petites gardees telles quelles (leur trace coute deja peu)
+FIDELITY = 0.05                # mm : ecart maximal (dans les deux sens) entre la zone et son remaillage plan
+
+
+def planar_remesh(vertices, faces, size):
+    """Remaillage ISOTROPE (aretes ~`size`) d'une zone qui se projette sans repli sur le plan normal a sa normale
+    moyenne (un dessus) : bord reechantillonne au pas `size`, points d'une grille hexagonale a l'interieur, Delaunay
+    plan, triangles hors de la zone retires, puis chaque point reporte EXACTEMENT sur le triangle d'origine qui le
+    contient. Rend (sommets, faces, face d'origine) ou None si la zone se replie, si l'aire s'ecarte de plus de
+    `PLANAR_AREA_TOLERANCE` ou si les deux surfaces s'ecartent de plus de `FIDELITY` (`_faithful`). Toit de la cabine
+    du Benchy : triangles-aiguilles du STL, 627 000 faces de qualite 0,017 apres subdivision, contre 22 000 de qualite
+    1,0 ici ; trace de ses passes 18 -> 2,5 s, couverture 99,5 -> 99,2 %."""
+    proj = _Projection.build(vertices, faces)
+    if proj is None:
+        return None
+    loops = boundary_loops(proj.f)
+    if not loops:
+        return None
+    bnd3, boundary = _boundary_samples(proj, loops, size)
+    domain = _domain(proj, boundary)
+    if domain is None:
+        return None
+    grid = _hex_grid(proj.uv, size)
+    grid = grid[shapely_contains(domain, grid)]
+    grid = grid[shapely.distance(shapely.points(grid), boundary) > 0.5 * size]
+    g_owner, g_bary = proj.locate(grid)
+    inside = g_owner >= 0
+    grid, g_owner, g_bary = grid[inside], g_owner[inside], g_bary[inside]
+    pts2 = np.vstack([proj.to_plane(bnd3), grid])
+    if len(pts2) < 3:
+        return None
+    cand = Delaunay(pts2).simplices
+    centre = pts2[cand].mean(axis=1)
+    keep = shapely_contains(domain, centre)
+    new_f, parent = cand[keep], np.maximum(proj.locate(centre[keep])[0], 0)
+    p3 = np.vstack([bnd3, np.einsum("nk,nkd->nd", g_bary, proj.v[proj.f[g_owner]])])
+    a2 = pts2[new_f]
+    signed = ((a2[:, 1, 0] - a2[:, 0, 0]) * (a2[:, 2, 1] - a2[:, 0, 1])
+              - (a2[:, 2, 0] - a2[:, 0, 0]) * (a2[:, 1, 1] - a2[:, 0, 1]))
+    new_f[signed < 0] = new_f[signed < 0][:, [0, 2, 1]]       # meme orientation que la zone (normale n)
+    if abs(_area(p3, new_f) - proj.area) > PLANAR_AREA_TOLERANCE * proj.area:
+        return None
+    used, remap = np.unique(new_f, return_inverse=True)
+    out_v, out_f = p3[used], remap.reshape(-1, 3)
+    if not _faithful(proj.v, proj.f, out_v, out_f, proj.area):
+        return None
+    return out_v, out_f, parent
+
+
+def shapely_contains(domain, points):
+    return shapely.contains_xy(domain, points[:, 0], points[:, 1])
+
+
+class _Projection:
+    """Zone projetee sur le plan normal a sa normale moyenne : coordonnees planes et localisation des points."""
+
+    def __init__(self, v, f, n, area):
+        self.v, self.f, self.area = v, f, area
+        e1 = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
+        e1 /= np.linalg.norm(e1)
+        self.basis = np.stack([e1, np.cross(n, e1)], axis=1)
+        self.uv = v @ self.basis
+        self.tree = shapely.STRtree(shapely.polygons(self.uv[f]))
+
+    @classmethod
+    def build(cls, vertices, faces):
+        """None si la zone est vide ou si une face se retourne en projection (repli)."""
+        v = np.asarray(vertices, dtype=float)
+        f = np.asarray(faces, dtype=np.int64)
+        tri = v[f]
+        cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        area = float(0.5 * np.linalg.norm(cross, axis=1).sum())
+        n = cross.sum(axis=0)
+        if np.linalg.norm(n) < 1e-12 or area <= 0.0:
+            return None
+        n = n / np.linalg.norm(n)
+        if (0.5 * (cross @ n) < -1e-6 * area).any():
+            return None
+        return cls(v, f, n, area)
+
+    def to_plane(self, points):
+        return points @ self.basis
+
+    def locate(self, points):
+        """(triangle d'origine, barycentriques) de chaque point plan, -1 hors de la zone. Tolerance
+        `LOCATE_TOLERANCE` : sur un bord arrondi, les faces presque verticales se projettent en triangles plats."""
+        pi, ti = self.tree.query(shapely.points(points), predicate="dwithin", distance=LOCATE_TOLERANCE)
+        owner = np.full(len(points), -1)
+        bary = np.zeros((len(points), 3))
+        if not len(pi):
+            return owner, bary
+        uv, f = self.uv, self.f
+        a, b, c = uv[f[ti, 0]], uv[f[ti, 1]], uv[f[ti, 2]]
+        det = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+        det = np.where(np.abs(det) < 1e-30, 1e-30, det)
+        p = points[pi]
+        l1 = ((p[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (p[:, 1] - a[:, 1])) / det
+        l2 = ((b[:, 0] - a[:, 0]) * (p[:, 1] - a[:, 1]) - (p[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])) / det
+        lam = np.stack([1.0 - l1 - l2, l1, l2], axis=1)
+        score = lam.min(axis=1)
+        best = np.full(len(points), -np.inf)
+        np.maximum.at(best, pi, score)
+        pick = score >= best[pi]
+        owner[pi[pick]] = ti[pick]
+        lam = np.clip(lam[pick], 0.0, 1.0)
+        bary[pi[pick]] = lam / np.maximum(lam.sum(axis=1, keepdims=True), 1e-30)
+        return owner, bary
+
+
+def _boundary_samples(proj: _Projection, loops, size):
+    """(points 3D du bord au pas `size`, sans doublon ; bord plan en MultiLineString). Doublons : aretes de longueur
+    nulle du STL, Delaunay n'en garderait qu'un et le bord serait troue."""
+    v = proj.v
+    pts3, lines = [], []
+    for lp in loops:
+        a, b = v[lp], v[np.roll(lp, -1)]
+        k = np.maximum(1, np.ceil(np.linalg.norm(b - a, axis=1) / size).astype(int))
+        t = (np.arange(k.sum()) - np.repeat(np.cumsum(k) - k, k)) / np.repeat(k, k)
+        rep = np.repeat(np.arange(len(lp)), k)
+        pts = a[rep] + (b - a)[rep] * t[:, None]
+        pts3.append(pts)
+        lines.append(shapely.LineString(shapely.LinearRing(proj.to_plane(pts)).coords))
+    pts3 = np.vstack(pts3)
+    _u, first = np.unique(np.round(pts3 / 1e-6).astype(np.int64), axis=0, return_index=True)
+    return pts3[np.sort(first)], shapely.MultiLineString(lines)
+
+
+def _domain(proj: _Projection, boundary):
+    """Domaine plan exact : regions delimitees par le bord, gardees si leur point interieur est sur la zone (les trous
+    de la zone, pied de cheminee compris, restent des trous). None si vide."""
+    regions = list(shapely.polygonize(list(shapely.node(boundary).geoms)).geoms)
+    if not regions:
+        return None
+    probe = np.array([[q.x, q.y] for q in (r.representative_point() for r in regions)])
+    domain = shapely.union_all([r for r, o in zip(regions, proj.locate(probe)[0]) if o >= 0])
+    if domain.is_empty:
+        return None
+    shapely.prepare(domain)
+    return domain
+
+
+def _hex_grid(uv, size):
+    """Points d'une grille hexagonale de pas `size` sur la boite des points plans `uv`."""
+    lo, hi = uv.min(axis=0), uv.max(axis=0)
+    dy = size * np.sqrt(3.0) / 2.0
+    grid = np.stack(np.meshgrid(np.arange(lo[0] + size / 2, hi[0], size), np.arange(lo[1] + dy / 2, hi[1], dy)),
+                    axis=-1)
+    grid[1::2, :, 0] += size / 2
+    return grid.reshape(-1, 2)
+
+
+def _area(v, f) -> float:
+    t = v[f]
+    return float(0.5 * np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum())
+
+
+def _faithful(v, f, v2, f2, area):
+    """Le remaillage couvre la zone et rien d'autre : des points tires sur chacune des deux surfaces sont a moins de
+    `FIDELITY` mm de l'autre. Attrape un repli (deux nappes au-dessus du meme point : une seule est gardee) ou une
+    partie perdue, que l'aire seule ne voit pas."""
+    count = int(min(20_000, max(300, 20 * area)))
+    for (va, fa), (vb, fb) in (((v, f), (v2, f2)), ((v2, f2), (v, f))):
+        a = trimesh.Trimesh(va, fa, process=False)
+        pts = trimesh.sample.sample_surface(a, count, seed=0)[0]
+        dist = trimesh.proximity.closest_point(trimesh.Trimesh(vb, fb, process=False), pts)[1]
+        if np.percentile(dist, 99.5) > FIDELITY:
+            return False
+    return True
 
 
 def boundary_edges(faces):
@@ -94,7 +268,12 @@ class ZoneMesh:
     def __init__(self, vertices, faces, refine=REFINE):
         used, local = np.unique(faces, return_inverse=True)
         v, f = split_bowtie_vertices(vertices[used], local.reshape(-1, 3))
-        v, f, parent = trimesh.remesh.subdivide_to_size(v, f, refine, max_iter=20, return_index=True)
+        planar = planar_remesh(v, f, refine) if _area(v, f) >= PLANAR_MIN_AREA else None
+        if planar is not None:
+            v, f, parent = planar
+            v, f = split_bowtie_vertices(v, f)              # coins concaves : Delaunay peut y joindre par un sommet
+        else:
+            v, f, parent = trimesh.remesh.subdivide_to_size(v, f, refine, max_iter=20, return_index=True)
         self.V, self.F = np.asarray(v, float), np.asarray(f, int)
         self.parent = np.asarray(parent)                # face de zone d'origine de chaque face raffinee
         self.E = pp3d.edges(self.V, self.F)
