@@ -36,6 +36,7 @@ from element_ardor.step5e_surface_levels import phi_at
 
 _TOUCH = 1e-4        # |delta| (mm) au-dela duquel un plan est touche par le relief
 _FAR = 1e3           # prolongement lineaire de w(phi) au-dela des isovaleurs, en pas
+_EDGE_CELLS = 2.0     # arete maximale de la surface deformee, en cellules du relief (voir `build`)
 
 
 @dataclass(frozen=True)
@@ -199,9 +200,11 @@ def build(tet_mesh: TetMesh, mesh_data: MeshData, field: ScalarField, isovalues:
     planes = iso[0] * h / step + h * np.arange(len(iso_all))
     w_iso = np.concatenate([[iso_all[0] - _FAR * step], iso_all, [iso_all[-1] + _FAR * step]])
     w_planes = np.concatenate([[planes[0] - _FAR * h], planes, [planes[-1] + _FAR * h]])
-    vertices = np.asarray(mesh_data.vertices, dtype=float)
-    faces = np.asarray(mesh_data.faces)
-    w_v = np.interp(phi_at(vertices, tet_mesh, field), w_iso, w_planes)
+    # surface subdivisee (aretes <= `_EDGE_CELLS` cellules) : phi n'est connu qu'aux sommets, et un grand triangle plat
+    # (toit de cabine d'un Benchy) perdait le dome de phi entre ses bords, donc la cible du relief (anneaux sur le toit)
+    vertices, faces = trimesh.remesh.subdivide_to_size(np.asarray(mesh_data.vertices, dtype=float),
+                                                       np.asarray(mesh_data.faces), _EDGE_CELLS * params.cell)
+    w_v =np.interp(phi_at(vertices, tet_mesh, field), w_iso, w_planes)
     warped = trimesh.Trimesh(np.c_[vertices[:, :2], w_v], faces, process=False)
     lo, hi = vertices[:, :2].min(axis=0) - 1.0, vertices[:, :2].max(axis=0) + 1.0
     grid = (np.arange(lo[0], hi[0] + params.cell, params.cell), np.arange(lo[1], hi[1] + params.cell, params.cell))
