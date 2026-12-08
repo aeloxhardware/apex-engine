@@ -91,6 +91,10 @@ def _effective_field_solver_params(params: "PipelineParams"):
     m = params.machine_profile
     if getattr(m, "position_coupled_axes", None) and fs.planar is not None and fs.planar.lean_deg:
         fs = _replace(fs, planar=_replace(fs.planar, lean_deg=0.0))
+    rp = params.relief
+    if (rp is not None and rp.flat_depth > 0 and step5r_relief.reach(rp, m) and fs.planar is not None
+            and not fs.planar.top_depth):    # couches planes sous les dessus (limite #103)
+        fs = _replace(fs, planar=_replace(fs.planar, top_depth=rp.flat_depth, top_ramp=rp.flat_ramp))
     if (params.reachable_tilt_from_machine and fs.radial_tilt_origin is None
             and list(getattr(m, "position_coupled_axes", None) or []) == [0]
             and m.platform_origin is not None):

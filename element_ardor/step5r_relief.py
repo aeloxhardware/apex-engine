@@ -47,6 +47,11 @@ class ReliefParams:
     cell: float = 0.25               # cellule de la grille du relief (mm)
     vertical_tilt_deg: float = 20.0  # dessus suivis seulement si grad(phi) est a moins de cet angle de la verticale
     min_thickness: float = 0.1       # epaisseur sous laquelle une couche est ecrasee et non imprimee (mm)
+    # mm : sous chaque dessus, l'inclinaison due aux PONTS est retiree sur cette profondeur (`PlanarParams.top_depth`,
+    # rampe `flat_ramp`) : grad(phi) y redevient vertical et le relief y epouse le dessus (toit de cabine du Benchy).
+    # 0 = aucun. 6 mm (longueur de buse) : plus de pont imprime a plat sous les dessus, sans mieux epouser.
+    flat_depth: float = 2.0
+    flat_ramp: float = 1.0
 
 
 @dataclass
