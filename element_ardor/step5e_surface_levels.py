@@ -266,9 +266,12 @@ def _accepted(scores: list, j: int, taken: dict, cand: _Candidates, params: Surf
 
 
 def run(layers: list[Layer], mesh_data, tet_mesh: TetMesh, scalar_field: ScalarField, skip: set,
-        params: SurfaceLevelParams = SurfaceLevelParams()) -> tuple[list[Layer], SurfaceLevelReport]:
+        params: SurfaceLevelParams = SurfaceLevelParams(), relief=None) -> tuple[list[Layer], SurfaceLevelReport]:
     """Remplace chaque boucle (k, j) hors de `skip` (boucles deja recoupees par l'etape 5d) par sa ligne de niveau, puis
-    complete chaque couche (`SurfaceLevelParams.complete`)."""
+    complete chaque couche (`SurfaceLevelParams.complete`). Couche deplacee par `relief` (limite #103) : ligne de niveau
+    de psi = phi - (F_j - c_j), le relief evalue EXACTEMENT a chaque sommet du STL subdivise (le bord du maillage
+    tetraedrique ne suit le STL qu'a +-0,2 mm, plus que la demi-couche qui separe la couche de tete du dessus epouse :
+    trous et parois en zigzag sur le plat-bord du Benchy)."""
     report = SurfaceLevelReport()
     todo = {k: [j for j in range(len(L.contour_3d or [])) if (k, j) not in skip]
             for k, L in enumerate(layers) if L.contour_3d and L.isovalue is not None}
@@ -290,10 +293,24 @@ def run(layers: list[Layer], mesh_data, tet_mesh: TetMesh, scalar_field: ScalarF
     _progress.milestone(0.4)                                 # faces classees par niveau
     for done, (k, js) in enumerate(todo.items()):
         _progress.report(done, len(todo), span=(0.4, 1.0))   # couches deja recoupees
-        segments, hit = level_segments(vertices, faces, phi, layers[k].isovalue, near[k])
-        cand = _candidates(segments, hit, tangent_face, params)
+        phk, faces_k, tangent_k = _relief_level(layers[k].isovalue, vertices, faces, phi, near[k], tangent_face, relief,
+                                                params)
+        segments, hit = level_segments(vertices, faces, phk, layers[k].isovalue, faces_k)
+        cand = _candidates(segments, hit, tangent_k, params)
         out[k] = _layer(layers[k], js, cand, params, report)
     return out, report
+
+
+def _relief_level(c: float, vertices, faces, phi, near, tangent_face, relief, params: SurfaceLevelParams):
+    """(phi de la couche aux sommets, faces a examiner, faces tangentes) : phi sans relief, psi avec."""
+    if relief is None or not relief.is_active(c):
+        return phi, near, tangent_face
+    psi = phi - relief.offset(c, vertices[:, :2])
+    pf = psi[faces]
+    cand = np.flatnonzero((pf.min(axis=1) <= c) & (pf.max(axis=1) >= c))
+    tangent = tangent_face.copy()
+    tangent[cand] = surface_gradient(vertices, faces[cand], psi) < params.tangent_gradient
+    return psi, cand, tangent
 
 
 def _layer(layer: Layer, js: list, cand: _Candidates, params: SurfaceLevelParams, report: SurfaceLevelReport) -> Layer:

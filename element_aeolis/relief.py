@@ -44,6 +44,7 @@ _SMALL_AREA = 10.0           # aire projetée (mm²) d'un petit détail, à peau
 _EXTEND = 0.5                # largeur (mm) du prolongement des cibles dans le vide voisin (`_extensions`)
 _MIN_WIDTH = 0.6             # largeur minimale (mm, diamètre inscrit en projection) d'une surface épousée
 _RAMP_ANGLE_DEG = 70.0       # pente maximale des raccords (plafonnée par l'angle de la buse) : voir `build_relief`
+_FOLLOWABLE_SHARE = 0.5      # part d'aire suivable au-dela de laquelle une surface est suivie en entier (`build_relief`)
 _FOLLOW_ANGLE_DEG = 45.0     # pente maximale d'une surface épousée : au-delà, une marche (h / tan pente) est plus
                              # étroite que le cordon, donc invisible, et la couche penchée n'apporte plus rien.
                              # Les faces plus raides SÉPARENT les surfaces : le pont et le plat-bord d'une coque ne
@@ -449,8 +450,11 @@ def build_relief(mesh: trimesh.Trimesh, grid: tuple, planes: np.ndarray, angle_d
     limit = math.tan(math.radians(min(angle_deg, _FOLLOW_ANGLE_DEG)))
     patches = _patches(mesh, 1.0 / math.hypot(1.0, limit))
     if followable is not None:
-        patches = [p[followable[p]] for p in patches]
-        patches = [p for p in patches if len(p)]
+        # surface ENTIERE suivie si la majorite de son aire projetee est suivable, sinon pas du tout : filtrer face par
+        # face la decoupait en morceaux irreguliers, et les couches sortaient du dessus le long des decoupes (toit de
+        # cabine du Benchy en labyrinthe, limite #103)
+        proj = mesh.area_faces * np.abs(mesh.face_normals[:, 2])
+        patches = [p for p in patches if proj[p][followable[p]].sum() >= _FOLLOWABLE_SHARE * proj[p].sum()]
     if not patches:
         return flat
     fine = (np.linspace(xs[0], xs[-1], (len(xs) - 1) * _FINE + 1),

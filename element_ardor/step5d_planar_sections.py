@@ -161,24 +161,28 @@ def _match(loop: np.ndarray, candidates: list[np.ndarray], dense: list[np.ndarra
 
 def run(layers: list[Layer], mesh_data, tet_mesh: TetMesh, scalar_field: ScalarField,
         params: PlanarSectionParams = PlanarSectionParams(), relief=None) -> tuple[list[Layer], PlanarSectionReport]:
-    """`relief` (`step5r_relief.ReliefLayers`, limite #103) : les boucles qu'il deplace ne sont pas des lignes de niveau
-    de phi, l'etape 5e les laisse (leur contour est celui de l'isosurface deplacee, ramene sur la surface par 5c)."""
+    """`relief` (`step5r_relief.ReliefLayers`, limite #103) : les boucles qu'il deplace ne sont pas recoupees par un plan
+    (la couche n'y est plus plane) ; l'etape 5e les prend sur le STL comme lignes de niveau de la couche AVEC relief."""
     report = PlanarSectionReport()
     with _progress.phase(0.0, 0.5 if params.surface_levels is not None else 1.0):
-        layers, replaced = _run_planar(layers, mesh_data, tet_mesh, scalar_field, params, report)
+        displaced = relief.displaced_loops(layers) if relief is not None else set()
+        layers, replaced = _run_planar(layers, mesh_data, tet_mesh, scalar_field, params, report, displaced)
     if params.surface_levels is not None:
-        skip = replaced | (relief.displaced_loops(layers) if relief is not None else set())
+        skip = replaced
         with _progress.phase(0.5, 1.0):
-            layers, surface = s5e.run(layers, mesh_data, tet_mesh, scalar_field, skip, params.surface_levels)
+            layers, surface = s5e.run(layers, mesh_data, tet_mesh, scalar_field, skip, params.surface_levels,
+                                      relief=relief)
         report.surface_loops, report.surface_replaced = surface.loops, surface.replaced
         report.surface_added, report.surface_dropped = surface.added, surface.dropped
     return layers, report
 
 
-def _run_planar(layers, mesh_data, tet_mesh, scalar_field, params, report) -> tuple[list[Layer], set]:
-    """Etape 5d proprement dite : (couches, boucles (k, j) remplacees par leur section plane)."""
+def _run_planar(layers, mesh_data, tet_mesh, scalar_field, params, report, displaced: frozenset = frozenset()
+                ) -> tuple[list[Layer], set]:
+    """Etape 5d proprement dite : (couches, boucles (k, j) remplacees par leur section plane). Les boucles `displaced`
+    (deplacees par le relief) ne sont pas recoupees."""
     with _progress.phase(0.0, 0.2):
-        planar = _planar_loops(layers, tet_mesh, scalar_field, params)
+        planar = {kj: z for kj, z in _planar_loops(layers, tet_mesh, scalar_field, params).items() if kj not in displaced}
     report.planar_layers = len({k for k, _j in planar})
     replaced = set()
     if not planar:
