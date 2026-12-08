@@ -201,6 +201,11 @@ def _representative_gradient_norm(scalar_field: ScalarField, tet_mesh: TetMesh) 
     return _weighted_median(norms, volumes)
 
 
+def isovalues(scalar_field: ScalarField, tet_mesh: TetMesh, params: LayerParams) -> np.ndarray:
+    """Isovaleurs des couches, croissantes (le relief de l'etape 5r, limite #103, les recoit avant l'extraction)."""
+    return _generate_isovalues(scalar_field, tet_mesh, params)
+
+
 def _generate_isovalues(scalar_field: ScalarField, tet_mesh: TetMesh, params: LayerParams) -> np.ndarray:
     """
     Genere la sequence d'isovaleurs espacees de `delta = layer_height_base *
@@ -367,9 +372,11 @@ def run(
     scalar_field: ScalarField,
     region_dependency_graph: RegionDependencyGraph,
     params: LayerParams,
+    relief=None,
 ) -> list[Layer]:
     """
-    Extrait les couches courbes du ScalarField et les ordonne.
+    Extrait les couches courbes du ScalarField et les ordonne. `relief` (`step5r_relief.ReliefLayers`, limite #103) :
+    chaque couche touchee est extraite sur le champ deplace par son relief, plus les plans au-dessus du champ.
 
     Args:
         tet_mesh: sortie de element_ardor/step1_ingest.py.
@@ -389,6 +396,8 @@ def run(
             degenere (norme de gradient quasi nulle partout).
     """
     isovalues = _generate_isovalues(scalar_field, tet_mesh, params)
+    if relief is not None:
+        isovalues = relief.isovalues(isovalues)
     _progress.milestone(0.01)                # R-017 : isovaleurs
 
     tet_values_per_tet = scalar_field.values[tet_mesh.tetrahedra]  # (T,4)
@@ -418,10 +427,7 @@ def run(
             np.ascontiguousarray(scalar_field.values, dtype=float),
         )
 
-    raw_layers: list[tuple[float, list[np.ndarray], list[int], tuple[np.ndarray, np.ndarray, np.ndarray]]] = []
-    for done, isovalue in enumerate(isovalues):
-        _progress.report(done, len(isovalues), span=(0.05, 0.92))   # R-017 : couches deja extraites
-        raw_layers.extend(_extract_layer_entries(float(isovalue), ctx))
+    raw_layers = _extract_all(isovalues, ctx, relief)
     _progress.milestone(0.92)                # toutes les couches extraites ; reste leur ordre
     raw_layers = _order_raw_layers(raw_layers, region_ranks, gap_threshold, params)
 
@@ -468,6 +474,17 @@ def _cluster_tet_tolerance(tet_mesh: TetMesh, params: LayerParams, scale: float)
         tet_verts_per_tet[:, 1:, :] - tet_verts_per_tet[:, 0:1, :], axis=-1
     )
     return float(np.median(edge_lengths)) * 2.0 if edge_lengths.size else scale
+
+
+def _extract_all(isovalues: np.ndarray, ctx: _ExtractContext, relief) -> list:
+    """Couches brutes `(isovalue, contours, region_ids, local_frame)` de toutes les isovaleurs ; une couche que le
+    relief touche est extraite sur son propre champ (`ReliefLayers.context`)."""
+    raw_layers: list[tuple[float, list[np.ndarray], list[int], tuple[np.ndarray, np.ndarray, np.ndarray]]] = []
+    for done, isovalue in enumerate(isovalues):
+        _progress.report(done, len(isovalues), span=(0.05, 0.92))   # R-017 : couches deja extraites
+        sub = relief.context(ctx, float(isovalue)) if relief is not None and relief.is_active(isovalue) else ctx
+        raw_layers.extend(_extract_layer_entries(float(isovalue), sub))
+    return raw_layers
 
 
 def _extract_layer_entries(isovalue: float, ctx: _ExtractContext) -> list:

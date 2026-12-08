@@ -335,11 +335,20 @@ def _slice_ardor(request: dict, final_path: str, temp_path: str, progress, log, 
         _core_progress.set_stage_switcher(None)
         _core_preview.set_tet_mesh_sink(None)
         _core_preview.set_field_sink(None)
-        # Les apercus sont lus par l'interface des leur annonce : rien ne reste a cote du G-code.
-        for name in ("apercu_tetraedres.f32", "apercu_champ.f32"):
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(os.path.join(os.path.dirname(final_path), name))
+        _remove_previews(final_path)
+    _print_ok(result, report, final_path, real_stdout)
+    return EXIT_OK
 
+
+def _remove_previews(final_path: str) -> None:
+    """Les apercus sont lus par l'interface des leur annonce : rien ne reste a cote du G-code."""
+    for name in ("apercu_tetraedres.f32", "apercu_champ.f32"):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(os.path.dirname(final_path), name))
+
+
+def _print_ok(result, report, final_path: str, real_stdout) -> None:
+    """Ligne de resultat `ok` (sortie standard) d'un tranchage Element Ardor reussi."""
     warnings = []
     if result.adjustment_report.unresolved_collisions:
         warnings.append({"code": "collisions_unresolved",
@@ -350,7 +359,6 @@ def _slice_ardor(request: dict, final_path: str, temp_path: str, progress, log, 
         placement_offset_z=getattr(ingest, "placement_offset_z", None),
         platform_z=getattr(ingest, "platform_z_used", None),
         warnings=warnings, **_counts(result)))), file=real_stdout, flush=True)
-    return EXIT_OK
 
 
 def slice_main(argv: list[str]) -> int:

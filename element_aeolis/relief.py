@@ -430,8 +430,10 @@ def _within_nozzle(fine_tgt: dict, planes: np.ndarray, shape: tuple, slope: floa
 
 
 def build_relief(mesh: trimesh.Trimesh, grid: tuple, planes: np.ndarray, angle_deg: float, reach: float,
-                 min_thickness: float = 0.0) -> Relief:
-    """Champ δ des couches `planes` (pas uniforme) sur la grille `grid` = (xs, ys). Voir l'en-tête du module."""
+                 min_thickness: float = 0.0, followable: np.ndarray | None = None) -> Relief:
+    """Champ δ des couches `planes` (pas uniforme) sur la grille `grid` = (xs, ys). Voir l'en-tête du module.
+    `followable` : masque des faces que le relief peut épouser (None : toutes) ; Element Ardor n'y met que les faces où
+    son champ monte à la verticale (`element_ardor/step5r_relief.py`)."""
     xs, ys = grid
     shape = (len(planes), len(ys), len(xs))
     height = float(mesh.bounds[1, 2] - mesh.bounds[0, 2])
@@ -446,6 +448,9 @@ def build_relief(mesh: trimesh.Trimesh, grid: tuple, planes: np.ndarray, angle_d
     # écrasées ; la buse les tolère (contrôle de la tête : 0 collision).
     limit = math.tan(math.radians(min(angle_deg, _FOLLOW_ANGLE_DEG)))
     patches = _patches(mesh, 1.0 / math.hypot(1.0, limit))
+    if followable is not None:
+        patches = [p[followable[p]] for p in patches]
+        patches = [p for p in patches if len(p)]
     if not patches:
         return flat
     fine = (np.linspace(xs[0], xs[-1], (len(xs) - 1) * _FINE + 1),

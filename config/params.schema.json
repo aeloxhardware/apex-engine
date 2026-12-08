@@ -1094,6 +1094,23 @@
      "default": true,
      "type": "boolean"
     },
+    "relief": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ReliefParams"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": {
+      "angle_deg": 45.0,
+      "cell": 0.25,
+      "min_thickness": 0.1,
+      "reach": null,
+      "vertical_tilt_deg": 20.0
+     }
+    },
     "resolution": {
      "default": 1.5,
      "type": "number"
@@ -1400,6 +1417,40 @@
     },
     "volume_per_purge": {
      "default": 1.0,
+     "type": "number"
+    }
+   },
+   "type": "object"
+  },
+  "ReliefParams": {
+   "additionalProperties": false,
+   "description": "Relief facon Aeolis (limite #103). `PipelineParams.relief = None` : couches = isosurfaces de la chaleur.",
+   "properties": {
+    "angle_deg": {
+     "default": 45.0,
+     "type": "number"
+    },
+    "cell": {
+     "default": 0.25,
+     "type": "number"
+    },
+    "min_thickness": {
+     "default": 0.1,
+     "type": "number"
+    },
+    "reach": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "vertical_tilt_deg": {
+     "default": 20.0,
      "type": "number"
     }
    },
@@ -2240,5 +2291,5 @@
  },
  "title": "Apex engine parameters",
  "type": "object",
- "x-apex-contract": 17
+ "x-apex-contract": 18
 }

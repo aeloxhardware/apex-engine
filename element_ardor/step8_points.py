@@ -60,6 +60,45 @@ def tag_line_types(points: list, raw_points: "_RawPoints", layers_by_id: dict[in
         point.line_type = line_type
 
 
+def apply_flow(raw_points: "_RawPoints", layers_by_id: dict[int, Layer]) -> int:
+    """Pose le debit des points imprimes (`_RawPoints.extrusion`, 1 jusqu'ici) : le facteur de `Layer.toolpath_flow`
+    (relief facon Aeolis, limite #103) du point de la polyligne dont chacun provient. L'assemblage (Python comme
+    natif) recopie chaque polyligne point pour point, dans son sens, en un bloc contigu de points imprimes de meme
+    (couche, polyligne), precede d'un trajet a vide : le i-eme point du bloc est le i-eme point de la polyligne. Un bloc
+    qui n'a pas la longueur de sa polyligne, ou dont un facteur n'est pas un reel > 0 (un point imprime a debit nul
+    deviendrait un trajet a vide pour 8b, 9 et l'export : l'etape 6 coupe la polyligne a la place), garde 1 (jamais un
+    debit devine). Sans `toolpath_flow` nulle part, rien n'est touche (sortie identique au bit). Rend le nombre de
+    points dont le debit a ete pose."""
+    if not isinstance(raw_points, _RawPoints) or not len(raw_points):
+        return 0
+    flows = {lid: layer.toolpath_flow for lid, layer in layers_by_id.items() if layer.toolpath_flow is not None}
+    if not flows:
+        return 0
+    travel = np.asarray(raw_points.is_travel, dtype=bool)
+    layer_ids = np.asarray(raw_points.layer_id)
+    segments = np.asarray(raw_points.segment_index)
+    n = len(travel)
+    start = ~travel.copy()
+    start[1:] &= travel[:-1] | (layer_ids[1:] != layer_ids[:-1]) | (segments[1:] != segments[:-1])
+    starts = np.flatnonzero(start)
+    bounds = np.flatnonzero(start | travel)
+    nxt = np.searchsorted(bounds, starts, side="right")
+    ends = np.where(nxt < len(bounds), bounds[np.minimum(nxt, len(bounds) - 1)], n)
+    keep = np.isin(layer_ids[starts], np.fromiter(flows, dtype=np.int64, count=len(flows)))
+    placed = 0
+    for a, b in zip(starts[keep].tolist(), ends[keep].tolist()):
+        flow = flows[int(layer_ids[a])]
+        s = int(segments[a])
+        factors = flow[s] if 0 <= s < len(flow) else None
+        if factors is None or len(factors) != b - a:
+            continue
+        factors = np.asarray(factors, dtype=float)
+        if np.all(np.isfinite(factors) & (factors > 0.0)):
+            raw_points.extrusion[a:b] = factors
+            placed += b - a
+    return placed
+
+
 def _iter_schedule_points_native(schedule, layers_by_id, params):
     """Assemblage natif des points bruts (cpp/src/core/step8_assembly.cpp), au bit
     identique. None = noyau natif inactif ou entree inhabituelle : le chemin Python

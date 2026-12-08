@@ -89,6 +89,7 @@ from element_ardor.step8_points import (  # noqa: F401  (réexport : imports exi
     _iter_schedule_points,
     _iter_schedule_points_native,
     _layer_normal,
+    apply_flow,
     gradient_direction_field,
     tag_line_types,
 )
@@ -137,6 +138,7 @@ def run(
     """
     layers_by_id = {layer.id: layer for layer in layers}
     raw_points = _iter_schedule_points(schedule, layers_by_id, params)
+    apply_flow(raw_points, layers_by_id)     # debit du relief (limite #103) ; sans `toolpath_flow` : rien
     _progress.milestone(0.15)                # R-017 : points bruts assembles
     if params.per_point_normal and direction_field is not None and raw_points:
         _apply_per_point_normals(raw_points, layers_by_id, direction_field)

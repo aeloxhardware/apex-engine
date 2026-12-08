@@ -421,6 +421,13 @@ def material_travel_check(toolpath: dict, machine, params: "GcodeParams", densif
     return travel_check
 
 
+def needs_python_flow(extrusion: np.ndarray) -> bool:
+    """Vrai si un point imprime a un facteur de debit different de 1 (`ToolpathPoint.extrusion`, relief facon Aeolis,
+    limite #103) : l'export natif polaire (`export_gcode_body`) ne lit que le signe et passe alors la main au Python."""
+    ext = np.asarray(extrusion, dtype=float)
+    return bool(np.any((ext > 0.0) & (ext != 1.0)))
+
+
 def head_zlow_from_table(grid: np.ndarray, values: np.ndarray) -> Callable[[float], float]:
     """`head_zlow` tabule (valeur au point de grille de B le plus proche,
     premier en cas d'egalite) ; porte sa table en attribut `.table`, ce qui
@@ -504,6 +511,10 @@ class _GcodeWriter:
         travel_native = getattr(travel_check, "native", None) if travel_check is not None else None
         # un module natif sans `EXPORT_LINE_TYPES` n'ecrit pas les etiquettes : le chemin Python, identique, s'applique
         if self.types is not None and _cpp.enabled() and not getattr(_cpp.module(), "EXPORT_LINE_TYPES", False):
+            return n
+        # le noyau natif ne lit que le SIGNE de `extrusion` (E a l'epaisseur nominale) : un debit module (relief facon
+        # Aeolis, limite #103) est ecrit par le chemin Python, qui le multiplie
+        if needs_python_flow(ext):
             return n
         if not (_cpp.enabled() and hasattr(_cpp.module(), "export_gcode_body")
                 and (travel_check is None
@@ -667,7 +678,8 @@ class _GcodeWriter:
                 last_type = int(self.types[i])
                 self.out.append(f";TYPE:{line_types.LABELS.get(last_type, 'CUSTOM')}")
             seg = float(np.linalg.norm(pos[i] - pos[i - 1]))
-            h = params.skin_thickness if skin[i] else params.layer_height
+            # `ext[i]` : facteur de debit du cordon (epaisseur reelle / nominale, relief facon Aeolis, limite #103)
+            h = (params.skin_thickness if skin[i] else params.layer_height) * float(ext[i])
             e_add = seg * h * params.line_width * params.flow / fil_area
             rep.filament_mm += e_add
             speed = params.print_speed * (float(slow[i - 1]) if len(slow) >= i else 1.0)

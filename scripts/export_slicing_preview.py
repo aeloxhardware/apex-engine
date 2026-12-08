@@ -114,7 +114,7 @@ def _post_routing_stages(toolpath, params: PipelineParams, ingest_report):
 
 def _layers_stage(params: PipelineParams, tet_mesh, mesh_data, scalar_field, region_graph):
     """Etape 5 : celle de main.run_pipeline (une seule implementation, pour que l'apercu ne se desynchronise plus :
-    la copie locale ignorait step5c, trouve le 2026-11-07)."""
+    la copie locale ignorait step5c, trouve le 2026-11-07). Retourne `(layers, relief)`."""
     from main import _layers_stage as main_layers_stage
     return main_layers_stage(params, tet_mesh, mesh_data, scalar_field, region_graph)
 
@@ -180,10 +180,13 @@ def run_slicing_only(mesh_path: str, params: PipelineParams) -> PipelineResult:
 
     overhang_map, region_graph, scalar_field = _analysis_stages(params, mesh_data, tet_mesh, ingest_report)
 
-    layers = _layers_stage(params, tet_mesh, mesh_data, scalar_field, region_graph)
+    layers, relief = _layers_stage(params, tet_mesh, mesh_data, scalar_field, region_graph)
 
     print("[preview] Etape 6/8 - remplissage 2D par couche")
     layers = toolpath2d_run(layers, mesh_data, overhang_map, _effective_toolpath2d_params(params))
+    if relief is not None:               # couches du relief facon Aeolis (limite #103), comme main.run_pipeline
+        from element_ardor import step6r_relief
+        layers = step6r_relief.stage(layers, tet_mesh, scalar_field, relief, params.toolpath2d.on_layer)
 
     print("[preview] Etape 7/8 - couleur + ordonnancement")
     colored_layers, schedule = scheduling_run(

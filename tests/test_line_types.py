@@ -61,6 +61,37 @@ def test_inherit_kinds_never_guesses():
     assert line_types.inherit_kinds(old, None, [_line(5)]) == [line_types.NONE]
 
 
+# --- débit (relief façon Aeolis, limite #103) : même rattachement que les types --------------------------------
+
+
+def test_inherit_flow_identity_and_absent():
+    old = [_line(4), _line(3)]
+    flow = [np.array([1.0, 0.5, 0.75, 1.25]), None]
+    out = line_types.inherit_flow(old, flow, [p.copy() for p in old])
+    assert out[1] is None and np.array_equal(out[0], flow[0])
+    assert line_types.inherit_flow(old, None, old) is None                  # couche sans débit : 1 partout
+
+
+def test_inherit_flow_follows_contiguous_slices_point_for_point():
+    """Chaque tranche `poly[a:b + 1]` garde le facteur de SES points (cordon qui arrive à chaque point)."""
+    old = [_line(7), _line(4, 1.0)]
+    flow = [np.linspace(0.4, 1.0, 7), None]
+    new = [old[0][0:3], old[0][2:7], old[1][0:2], old[1][1:4]]
+    out = line_types.inherit_flow(old, flow, new)
+    assert len(out) == 4 and out[2] is None and out[3] is None
+    assert np.array_equal(out[0], flow[0][0:3]) and np.array_equal(out[1], flow[0][2:7])
+
+
+def test_inherit_flow_never_guesses():
+    """Découpage non rattachable, tranche qui n'est pas celle de la parente, facteurs mal alignés : None (débit 1)."""
+    old = [_line(5)]
+    flow = [np.full(5, 0.5)]
+    assert line_types.inherit_flow(old, flow, [_line(9)]) is None
+    assert line_types.inherit_flow(old, flow, [_line(3), _line(3, 7.0)]) is None          # mêmes tailles, autres points
+    assert line_types.inherit_flow(old, [np.full(4, 0.5)], [old[0][0:2], old[0][1:5]]) is None
+    assert line_types.inherit_flow(old, flow, [old[0][0:3]]) is None                         # parente pas couverte
+
+
 # --- étape 6 -----------------------------------------------------------------------------------------------------
 
 

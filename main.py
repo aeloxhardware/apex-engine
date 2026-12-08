@@ -67,6 +67,8 @@ from element_ardor.step5_progress import layers_stage_bounds
 from element_ardor.step4_planar import PlanarParams
 from element_ardor.step6_toolpath2d import Step6Params, run as toolpath2d_run
 from element_ardor.step6_on_layer import stage as on_layer_stage
+from element_ardor import step5r_relief, step6r_relief
+from element_ardor.step5r_relief import ReliefParams
 from element_ardor.step7_scheduling import Step7Params, run as scheduling_run
 from element_ardor.step8_machine_toolpath import Step8Params, gradient_direction_field, run as machine_toolpath_run
 from element_ardor.step8b_travel_routing import TravelRoutingParams, route_long_travels
@@ -290,6 +292,11 @@ class PipelineParams:
     # modeles et le Benchy (XYZAB, limite #99 : 0 collision non resolue, tranchage x2 a x5,4) ; l'interface l'envoie
     # par defaut depuis le 2026-12-02, le moteur seul (bibliotheque, tests) reste sans lissage.
     skin: Optional[skin_chain.SkinParams] = None
+    # Relief facon Element Aeolis sur les couches de la chaleur (limite #103, decision de l'utilisateur du 2026-12-08) :
+    # une peau de couches paralleles a chaque dessus, les couches ecrasees dessous non imprimees, le debit regle par
+    # l'epaisseur reelle. Remplace le lissage : `skin` est ignore quand un relief est construit (machine a portee de
+    # buse connue, `nozzle_length`, et au moins un dessus suivi). ACTIF par defaut (contrat 18) ; None = desactive.
+    relief: Optional[ReliefParams] = field(default_factory=ReliefParams)
     # Coque ramenee sur la surface d'origine (step5c, R-030 point 8, palliatif PAL-006 de la limite #86) : ACTIVE par
     # defaut depuis le contrat 4 (2026-11-17 : contours de death p99 0,294 -> 0,017 mm avec TetraNet, 0,032 -> 0,001
     # avec TetGen, 0 a +11 % de duree, tetranet/docs/RAPPORT.md). None = desactive.
@@ -324,40 +331,11 @@ class PipelineResult:
     adjusted_toolpath: ToolpathMachine
     adjustment_report: AdjustmentReport
     ingest_report: Optional[object] = None    # IngestReport de step1 (placement_offset_z, platform_z_used...)
+    relief: Optional[object] = None           # step5r_relief.ReliefLayers (limite #103), None sans relief
 
 
-def export_gcode_checked(toolpath: ToolpathMachine, params: PipelineParams, out_path: str,
-                         pivot_to_tip: Optional[float] = None, check_travel: bool = True,
-                         gcode_params=None):
-    """Export G-code controle (comme scripts/export_model_gcode.py) : pointe jamais
-    sous le plateau (`strict`), hauteur mini de la VRAIE tete selon B pour les
-    degagements, L = derniere valeur de config/pivot_to_tip.json sinon 46 mm.
-    `gcode_params` : `GcodeParams` complets (requete de tranchage) ; sinon les defauts d'Apex.
-    `check_travel` : degagements controles contre la matiere deja deposee
-    (`material_travel_check`, comme la chaine de recherche), en natif si actif."""
-    from file_io.gcode_export import (GcodeParams, export_gcode, head_zlow_from_table, material_travel_check,
-                                      toolpath_arrays)
-    from file_io.pivot_length import current_pivot_to_tip
-    from element_ardor import step9_collision_sim as s9
-    machine, sim = params.machine_profile, params.collision
-    if pivot_to_tip is None:
-        pivot_to_tip, _origin = current_pivot_to_tip()
-    head_zlow = None
-    polar = getattr(machine, "kinematics", "polar") == "polar"     # table par B, degagements : machine polaire seule
-    if machine.nozzle_model is not None and polar:
-        head = s9._filter_nozzle_contact_zone(s9._surface_sample_points(machine.nozzle_model, sim.toolhead_sample_spacing),
-                                              sim.nozzle_contact_clearance)
-        lo_b, hi_b = machine.rotation_axes[1].angle_range_deg
-        grid_b = np.arange(lo_b, hi_b + 1e-9, 0.5)
-        zlow = np.array([s9._positioned_toolhead_vertices(head, np.zeros(3), [0.0, float(b)], machine.rotation_axes)
-                         [:, 2].min() for b in grid_b])
-        head_zlow = head_zlow_from_table(grid_b, zlow)
-    _core_progress.milestone(0.15)           # R-017 : hauteur mini de la tete par B
-    gp = gcode_params if gcode_params is not None else GcodeParams(pivot_to_tip=pivot_to_tip, strict=True)
-    arrays = toolpath_arrays(toolpath)
-    travel_check = material_travel_check(arrays, machine, gp) if check_travel and polar else None
-    _core_progress.milestone(0.4)            # degagements controles ; reste l'ecriture du fichier
-    return export_gcode(arrays, machine, gp, out_path, head_zlow=head_zlow, travel_check=travel_check)
+# Export G-code controle : `file_io/gcode_checked.py` (adresse publique gardee ici, slice_cli et scripts).
+from file_io.gcode_checked import export_gcode_checked  # noqa: E402,F401
 
 
 # Etapes du chemin par defaut, telles que l'interface les affiche (apex/integration/RULES.md,
@@ -456,19 +434,22 @@ def _ingest_stage(mesh_path: str, params: PipelineParams, junction_zones, progre
 
 
 def _layers_stage(params: PipelineParams, tet_mesh, mesh_data, scalar_field, region_dependency_graph):
-    """Etape 5 (+ ordre contraint par la tete)."""
+    """Etape 5 (+ relief facon Aeolis, + ordre contraint par la tete). Retourne `(layers, relief)`."""
     print("[main] Etape 5/10 - extraction des couches courbes")
     # La barre est partagee entre les phases effectivement actives (element_ardor/step5_progress.py)
     bounds = layers_stage_bounds(params.skin_projection, params.planar_sections, params.collision_order,
                                  runtime.options().native)
     with _core_progress.phase(*bounds["extract"]):
-        layers = layers_run(tet_mesh, mesh_data, scalar_field, region_dependency_graph, params.layers)
+        relief = None if params.relief is None else step5r_relief.stage(
+            params.relief, tet_mesh, mesh_data, scalar_field, params.layers, params.machine_profile)
+        layers = layers_run(tet_mesh, mesh_data, scalar_field, region_dependency_graph, params.layers, relief=relief)
     if params.skin_projection is not None:
         with _core_progress.phase(*bounds["skin"]):
             layers, _ = skin_projection_run(layers, mesh_data, params.skin_projection)
     if params.planar_sections is not None:
         with _core_progress.phase(*bounds["planar"]):
-            layers, sections = planar_sections_run(layers, mesh_data, tet_mesh, scalar_field, params.planar_sections)
+            layers, sections = planar_sections_run(layers, mesh_data, tet_mesh, scalar_field, params.planar_sections,
+                                                   relief=relief)
         print(f"[main]   couches planes recoupees dans le STL : {sections.planar_layers}, boucles remplacees "
               f"{sections.replaced_loops}, gardees {sections.kept_loops}")
     if params.collision_order is not None:
@@ -477,14 +458,16 @@ def _layers_stage(params: PipelineParams, tet_mesh, mesh_data, scalar_field, reg
         print(f"[main]   ordre contraint par la tete : {order_report.constraints} contrainte(s), "
               f"{order_report.moved_layers} couche(s) deplacee(s), {order_report.cycle_breaks} violee(s)")
     print(f"[main]   {len(layers)} couche(s)")
-    return layers
+    return layers, relief
 
 
-def _toolpath2d_stage(params: PipelineParams, tet_mesh, scalar_field, layers, mesh_data, overhang_map):
-    """Etape 6. Retourne `(layers, skin_result)`."""
+def _toolpath2d_stage(params: PipelineParams, tet_mesh, scalar_field, layers, mesh_data, overhang_map, relief):
+    """Etape 6 (+ 6r : couches du relief). Retourne `(layers, skin_result)`."""
     print("[main] Etape 6/10 - remplissage 2D par couche")
     skin_result = None
-    if params.skin is not None:
+    if params.skin is not None and relief is not None:
+        print("[main]   lissage ignore : le relief facon Aeolis le remplace (limite #103)")
+    if params.skin is not None and relief is None:
         # lissage non-planaire (opt-in) : zones, creusement du corps, trajectoires de surface et ordre sont calcules
         # ici, l'etape 6 y est jouee sur les couches creusees ; les passes de lissage sont inserees apres l'etape 8
         skin_result = skin_chain.run(
@@ -497,6 +480,8 @@ def _toolpath2d_stage(params: PipelineParams, tet_mesh, scalar_field, layers, me
               f" zone(s) gardee(s), {len(skin_result.excluded_zones)} retiree(s), propre={skin_result.clean}")
     else:
         layers = toolpath2d_run(layers, mesh_data, overhang_map, _effective_toolpath2d_params(params))
+    if relief is not None:         # pose sur la couche avec relief (toutes si `on_layer`), ecrasement et debit
+        return step6r_relief.stage(layers, tet_mesh, scalar_field, relief, params.toolpath2d.on_layer), skin_result
     layers = on_layer_stage(layers, tet_mesh, scalar_field) if params.toolpath2d.on_layer else layers
     return layers, skin_result
 
@@ -673,10 +658,10 @@ def _run_pipeline(mesh_path: str, params: PipelineParams,
         params, mesh_data, tet_mesh, ingest_report, _stage)
 
     _stage("layers")
-    layers = _layers_stage(params, tet_mesh, mesh_data, scalar_field, region_dependency_graph)
+    layers, relief = _layers_stage(params, tet_mesh, mesh_data, scalar_field, region_dependency_graph)
 
     _stage("toolpath2d")
-    layers, skin_result = _toolpath2d_stage(params, tet_mesh, scalar_field, layers, mesh_data, overhang_map)
+    layers, skin_result = _toolpath2d_stage(params, tet_mesh, scalar_field, layers, mesh_data, overhang_map, relief)
 
     _stage("scheduling")
     print("[main] Etape 7/10 - couleur + ordonnancement")
@@ -714,6 +699,7 @@ def _run_pipeline(mesh_path: str, params: PipelineParams,
         adjusted_toolpath=adjusted_toolpath,
         adjustment_report=adjustment_report,
         ingest_report=ingest_report,
+        relief=relief,
     )
 
 

@@ -11,19 +11,20 @@ mm). Au plus `MAX_PREVIEW_TETS` tetraedres, tires uniformement (graine fixe : me
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Callable, Optional
 
 import numpy as np
 
 MAX_PREVIEW_TETS = 60_000
 
-_sink: Optional[Callable[[np.ndarray, int], None]] = None
+# Rappels du run COURANT (variable de contexte, comme `core/runtime.py`) : aucun `global` mutable (R-030 point 3).
+_sink: ContextVar[Optional[Callable[[np.ndarray, int], None]]] = ContextVar("apex_preview_tet_mesh_sink", default=None)
 
 
 def set_tet_mesh_sink(sink: Optional[Callable[[np.ndarray, int], None]]) -> None:
     """Rappel `sink(coords, total)` : `coords` (n, 4, 3) float32, `total` le nombre reel de tetraedres."""
-    global _sink
-    _sink = sink
+    _sink.set(sink)
 
 
 def preview_coords(tet_vertices: np.ndarray, tetrahedra: np.ndarray, limit: int = MAX_PREVIEW_TETS) -> np.ndarray:
@@ -37,7 +38,7 @@ def preview_coords(tet_vertices: np.ndarray, tetrahedra: np.ndarray, limit: int 
 
 def publish_tet_mesh(tet_mesh) -> None:
     """Transmet l'apercu au rappel installe ; une erreur de l'apercu n'arrete jamais le tranchage."""
-    sink = _sink
+    sink = _sink.get()
     if sink is None or tet_mesh is None:
         return
     try:
@@ -50,15 +51,15 @@ def publish_tet_mesh(tet_mesh) -> None:
 
 MAX_FIELD_SAMPLES = 20_000
 
-_field_sink: Optional[Callable[[np.ndarray, np.ndarray], None]] = None
+_field_sink: ContextVar[Optional[Callable[[np.ndarray, np.ndarray], None]]] = ContextVar(
+    "apex_preview_field_sink", default=None)
 
 
 def set_field_sink(sink: Optional[Callable[[np.ndarray, np.ndarray], None]]) -> None:
     """Rappel `sink(samples, start)` : `samples` (n, 7) float32 = centre du tetraedre (x, y, z), valeur du champ au
     centre, gradient du champ (gx, gy, gz), repere moteur ; `start` (3,) float64 = point de depart de la chaleur
     (centre des noeuds ou le champ est minimal : le contact avec le plateau). `None` : no-op."""
-    global _field_sink
-    _field_sink = sink
+    _field_sink.set(sink)
 
 
 def field_samples(tet_mesh, scalar_field, limit: int = MAX_FIELD_SAMPLES) -> tuple[np.ndarray, np.ndarray]:
@@ -79,7 +80,7 @@ def field_samples(tet_mesh, scalar_field, limit: int = MAX_FIELD_SAMPLES) -> tup
 
 def publish_field(tet_mesh, scalar_field) -> None:
     """Transmet l'echantillon du champ au rappel installe ; une erreur de l'apercu n'arrete jamais le tranchage."""
-    sink = _field_sink
+    sink = _field_sink.get()
     if sink is None or tet_mesh is None or scalar_field is None or scalar_field.gradient is None:
         return
     try:

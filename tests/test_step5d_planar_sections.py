@@ -23,7 +23,7 @@ def cylinder(tmp_path_factory):
         stage = lambda *_a, **_k: None
         md, tm, rep = M._ingest_stage(path, p, None, None, stage, [None])
         _om, graph, field = M._analysis_stages(p, md, tm, rep, stage)
-        layers = M._layers_stage(p, tm, md, field, graph)
+        layers, _relief = M._layers_stage(p, tm, md, field, graph)
     return md, tm, field, layers
 
 
@@ -85,7 +85,7 @@ def test_only_the_loops_far_from_tilted_material_are_resliced(tmp_path):
         stage = lambda *_a, **_k: None
         md, tm, rep = M._ingest_stage(path, p, None, None, stage, [None])
         _om, graph, field = M._analysis_stages(p, md, tm, rep, stage)
-        layers = M._layers_stage(p, tm, md, field, graph)
+        layers, _relief = M._layers_stage(p, tm, md, field, graph)
     centres = tm.tet_vertices[tm.tetrahedra].mean(axis=1)
     grad = field.gradient.copy()
     grad[centres[:, 0] < 10.0] = [0.3, 0.0, 1.0]

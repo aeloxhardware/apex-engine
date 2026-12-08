@@ -25,6 +25,12 @@ Bird, voir README et `CITATION.cff`). Contrat d'interface passé à la version 2
 de mécanismes retirés sont des archives, pas des comportements du code actuel. À refaire sur la
 voie chaleur : points d'attache (contraintes utilisateur).
 
+**Amendement (décision de l'utilisateur, 2026-12-08) : le relief façon Element Aeolis s'ajoute aux couches de la
+chaleur.** Les couches restent les isosurfaces du champ, déplacées d'un relief δ_j(x, y) calculé dans l'espace
+déformé du champ (dessus suivis, couches écrasées dessous non imprimées, débit selon l'épaisseur réelle) :
+`element_ardor/step5r_relief.py`, `step6r_relief.py`, limite #103. Il remplace le lissage non planaire (limites #99,
+#100) quand il est actif. Ce n'est pas un retour au champ FEM ni à la voie Bird.
+
 ## NUMÉRO DE VERSION ET DÉPÔT COMMUN (décision de l'utilisateur, 2026-10-26)
 
 L'application Apex (moteur + interface) a **un seul numéro de version**, rangé dans le dépôt

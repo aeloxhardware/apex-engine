@@ -378,7 +378,8 @@ def _native_schedule(layers, mesh_data, tet_mesh, color_map, scalar_field, param
     )
     colored_layers = [
         replace(layer, toolpath_2d=list(polys), segment_colors=list(colors), color_id=dominant,
-                toolpath_kinds=line_types.inherit_kinds(layer.toolpath_2d or [], layer.toolpath_kinds, list(polys)))
+                toolpath_kinds=line_types.inherit_kinds(layer.toolpath_2d or [], layer.toolpath_kinds, list(polys)),
+                toolpath_flow=line_types.inherit_flow(layer.toolpath_2d or [], layer.toolpath_flow, list(polys)))
         for layer, (polys, colors, dominant) in zip(layers, out_layers)
     ]
     schedule = PrintSchedule(passes=[

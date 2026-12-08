@@ -219,6 +219,7 @@ def _apply_colors_to_layers(
                 layer,
                 toolpath_2d=new_toolpath,
                 toolpath_kinds=line_types.inherit_kinds(toolpath, layer.toolpath_kinds, new_toolpath),
+                toolpath_flow=line_types.inherit_flow(toolpath, layer.toolpath_flow, new_toolpath),
                 segment_colors=new_colors,
                 color_id=_dominant_color(new_colors),
             )

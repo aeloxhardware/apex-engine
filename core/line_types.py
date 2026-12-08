@@ -57,6 +57,53 @@ def inherit_kinds(old_polys: list, old_kinds: list[int] | None, new_polys: list)
     return kinds
 
 
+def inherit_flow(old_polys: list, old_flow: list | None, new_polys: list) -> list | None:
+    """Facteurs de débit (`Layer.toolpath_flow`) des polylignes `new_polys`, redécoupées depuis `old_polys`.
+
+    Même rattachement qu'`inherit_kinds` (tranches CONTIGUËS `poly[a:b + 1]`, dans le sens de la parente : l'étape 7
+    ne retourne aucune polyligne) ; chaque tranche reçoit `flow[a:b + 1]`, le facteur restant celui du cordon qui
+    ARRIVE à chaque point. Une tranche dont les extrémités ne sont pas celles de la parente aux indices attendus, ou un
+    découpage qui ne se laisse pas rattacher, rend `None` pour toute la couche (débit 1 partout) : jamais un débit faux.
+    """
+    if old_flow is None:
+        return None
+    if len(old_flow) != len(old_polys):
+        return None
+    if len(new_polys) == len(old_polys) and all(len(a) == len(b) for a, b in zip(old_polys, new_polys)):
+        return list(old_flow)
+    flow: list = []
+    cursor = 0
+    for poly, factors in zip(old_polys, old_flow):
+        edges = len(poly) - 1
+        if edges < 1:
+            continue                       # ni arête ni tranche (rejetée par l'étape 7)
+        if factors is not None and len(factors) != len(poly):
+            return None
+        start = 0
+        while start < edges and cursor < len(new_polys):
+            piece = new_polys[cursor]
+            used = len(piece) - 1
+            if used < 1 or start + used > edges or not _same_ends(poly, start, piece):
+                return None
+            flow.append(None if factors is None else np.asarray(factors, dtype=float)[start:start + used + 1].copy())
+            start += used
+            cursor += 1
+        if start != edges:
+            return None
+    if cursor != len(new_polys):
+        return None
+    return flow
+
+
+def _same_ends(poly, start: int, piece) -> bool:
+    """La tranche `piece` commence et finit sur les points `start` et `start + len(piece) - 1` de `poly`."""
+    poly, piece = np.asarray(poly, dtype=float), np.asarray(piece, dtype=float)
+    end = start + len(piece) - 1
+    if poly.ndim != 2 or piece.ndim != 2 or poly.shape[1] != piece.shape[1]:
+        return False
+    return bool(np.allclose(poly[[start, end]], piece[[0, -1]], rtol=0.0, atol=1e-9))
+
+
 def kinds_array(values) -> np.ndarray:
     """Tableau `uint8` des types (forme attendue par le noyau natif)."""
     return np.asarray(values, dtype=np.uint8)

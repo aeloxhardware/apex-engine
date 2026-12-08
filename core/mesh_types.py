@@ -237,6 +237,10 @@ class Layer:
     # (paroi extérieure, paroi intérieure, remplissage, pont). Rempli par l'étape 6, ré-indexé par l'étape 7 quand
     # elle redécoupe par couleur ; `None` = inconnu (couche construite hors étape 6).
     toolpath_kinds: Optional[list[int]] = None
+    # Facteur de débit par point, une liste par polyligne de `toolpath_2d` (même indexation, même longueur ; tableau
+    # (K,) aligné sur les points de la polyligne) : épaisseur réelle / épaisseur nominale du cordon qui ARRIVE au point
+    # (relief façon Aeolis, limite #103, `element_ardor/step6r_relief.py`). `None` (couche ou polyligne) = 1 partout.
+    toolpath_flow: Optional[list[Optional[np.ndarray]]] = None
     # Score de non-monotonie locale du champ scalaire (CLAUDE.md limite
     # #47) : `None` sauf si `LayerParams.detect_junction_variance=True`.
     # Une valeur non-nulle signale que cette couche forme, avec une couche

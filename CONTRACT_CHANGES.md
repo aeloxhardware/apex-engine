@@ -4,6 +4,15 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Contrat 18 (2026-12-08) : le numero passe de 17 a 18 (G-code change par defaut)
+- `relief` (nouveau, objet `ReliefParams` ou null, defaut ACTIF) : relief facon Element Aeolis sur les couches de la
+  chaleur (limite #103). Sur une machine a portee de buse connue (`nozzle_length`, XYZAB) et une piece a dessus suivis,
+  les couches sous les dessus deviennent paralleles a eux, des couches ecrasees ne sont plus imprimees et l'extrusion E
+  varie par point (debit). Le lissage `skin` est alors IGNORE (remplace) ; il reste applique sans relief construit.
+- `relief: null` retablit le comportement du contrat 17.
+- Ce que l'interface doit faire : `APEX_CONTRACT_VERSION = 18`, `pnpm schema:sync` ; elle peut cesser d'envoyer
+  `skin` (391 s -> ~88 s sur le Benchy).
+
 ## Ajout compatible (2026-12-07, alpha-0.2.3.1.14.12.2.344) : le numero du contrat NE CHANGE PAS
 - `support_check.previous_layers_only` (nouveau, booleen, defaut `true`) : l'etape 9b ne compte plus comme appui la
   matiere de la couche du point (limite #102). Diagnostic seulement : G-code inchange. Les chiffres de matiere sans

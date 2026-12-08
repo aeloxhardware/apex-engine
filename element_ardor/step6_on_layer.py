@@ -7,6 +7,9 @@ long de la normale du repere de sa couche jusqu'a phi = isovaleur de la couche (
 que la 3e colonne (offset) de `Layer.toolpath_2d` : le dessin 2D (u, v) est inchange. La paroi exterieure (contour
 lui-meme, exacte, limite #31) n'est jamais deplacee.
 
+Avec le relief facon Aeolis (limite #103, `step6r_relief.py`), la couche visee est celle AVEC relief :
+phi = c + decalage(x, y), recalcule a chaque pas de Newton (le point bouge le long de la normale).
+
 Deux garde-fous (`OnLayerOptions`, 2026-12-03) :
 - `resample` : un segment droit entre deux points poses sur une couche courbe est une CORDE, qui s'enfonce dans la
   couche precedente ou passe au-dessus du vide. Les trajets sont d'abord recoupes (`max_segment`), puis chaque milieu de
@@ -54,22 +57,24 @@ class OnLayerReport:
 @dataclass
 class _Paths:
     """Polylignes candidates, a plat : `owner[i] = (couche, polyligne)`, `polys[i]` (n, C), et par polyligne le repere
-    (origine, u, v, normale) et l'isovaleur."""
+    (origine, u, v, normale) et l'isovaleur ; `relief` : `step5r_relief.ReliefLayers` ou None."""
     owner: list
     polys: list
     frames: list
     targets: list
+    relief: object = None
 
 
-def run(layers: list[Layer], tet_mesh: TetMesh, field: ScalarField,
-        options: OnLayerOptions = OnLayerOptions()) -> tuple[list[Layer], OnLayerReport]:
-    """Couches dont les points generes sont poses sur leur isosurface. Pure : les couches d'entree ne sont pas
-    modifiees."""
+def run(layers: list[Layer], tet_mesh: TetMesh, field: ScalarField, options: OnLayerOptions = OnLayerOptions(),
+        relief=None, only=None, probe=None) -> tuple[list[Layer], OnLayerReport]:
+    """Couches dont les points generes sont poses sur leur isosurface (avec `relief` : sur la couche deplacee). `only` :
+    indices des couches a traiter (None : toutes). Pure : les couches d'entree ne sont pas modifiees."""
     report = OnLayerReport()
-    paths = _candidates(layers)
+    paths = _candidates(layers, only)
+    paths.relief = relief
     if not paths.polys:
         return list(layers), report
-    probe = _Probe(tet_mesh, field)
+    probe = _Probe(tet_mesh, field) if probe is None else probe
     if options.resample:
         paths.polys = [_densify(p, options.max_segment) for p in paths.polys]
     before = sum(len(p) for p in paths.polys)
@@ -88,10 +93,12 @@ def run(layers: list[Layer], tet_mesh: TetMesh, field: ScalarField,
     return _apply(layers, paths.owner, pieces), report
 
 
-def _candidates(layers: list[Layer]) -> _Paths:
+def _candidates(layers: list[Layer], only=None) -> _Paths:
     paths = _Paths([], [], [], [])
     for li, layer in enumerate(layers):
         if layer.isovalue is None or not layer.toolpath_2d or layer.toolpath_kinds is None:
+            continue
+        if only is not None and li not in only:
             continue
         origin, u, v = (np.asarray(a, dtype=float) for a in layer.local_frame)
         n = np.cross(u, v)
@@ -135,19 +142,33 @@ def _lift(paths: _Paths, masks: list) -> tuple[np.ndarray, np.ndarray, np.ndarra
     return np.concatenate(pos), np.concatenate(nrm), np.concatenate(tgt)
 
 
+def _target(paths: _Paths, pos: np.ndarray, base: np.ndarray) -> np.ndarray:
+    """Valeur de phi visee aux points `pos` : l'isovaleur `base` de leur couche, plus le decalage du relief a leur
+    verticale (limite #103)."""
+    if paths.relief is None:
+        return base
+    out = base.copy()
+    for c in np.unique(base):
+        m = base == c
+        out[m] += paths.relief.offset(float(c), pos[m, :2])
+    return out
+
+
 def _place(paths: _Paths, probe: "_Probe", masks: list, options: OnLayerOptions):
     """Pose (Newton le long de la normale) des points selectionnes ; met a jour leur offset en place. Rend les
     deplacements des points poses et, par polyligne, le residu (mm) des points poses (0 ailleurs, inf si borne)."""
-    lifted, normal, target = _lift(paths, masks)
+    lifted, normal, base = _lift(paths, masks)
     shift = np.zeros(len(lifted))
     for _ in range(options.iterations):
-        phi, grad = probe(lifted + shift[:, None] * normal)
+        at = lifted + shift[:, None] * normal
+        phi, grad = probe(at)
         slope = np.einsum("ij,ij->i", grad, normal)
         steep = np.abs(slope) >= 0.2 * np.linalg.norm(grad, axis=1)        # normale presque tangente : pas de pas
-        step = np.where(steep, (target - phi) / np.where(steep, slope, 1.0), 0.0)
+        step = np.where(steep, (_target(paths, at, base) - phi) / np.where(steep, slope, 1.0), 0.0)
         shift = np.clip(shift + step, -options.max_shift, options.max_shift)
-    phi, grad = probe(lifted + shift[:, None] * normal)
-    res = np.abs(phi - target) / np.maximum(np.linalg.norm(grad, axis=1), 1e-12)
+    at = lifted + shift[:, None] * normal
+    phi, grad = probe(at)
+    res = np.abs(phi - _target(paths, at, base)) / np.maximum(np.linalg.norm(grad, axis=1), 1e-12)
     res = np.where(np.abs(shift) >= options.max_shift - 1e-9, np.inf, res)  # borne : non pose
     residual, start = [], 0
     for poly, m in zip(paths.polys, masks):
@@ -172,6 +193,7 @@ def _refine(paths: _Paths, probe: "_Probe", residual: list, options: OnLayerOpti
         if not len(pos):
             paths.polys = saved
             break
+        tgt = _target(paths, pos, tgt)
         phi, grad = probe(pos)
         far = np.abs(phi - tgt) / np.maximum(np.linalg.norm(grad, axis=1), 1e-12) > options.chord_tolerance
         paths.polys = saved

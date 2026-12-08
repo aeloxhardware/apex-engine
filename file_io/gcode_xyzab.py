@@ -99,7 +99,9 @@ def _plan(pos, ang, ext, skin, axes, params) -> dict:
     src = np.where((step == 0) & long_travel[owner], owner - 1, owner)          # degagement au-dessus du depart
     tip = pos[src] + np.where(last[:, None], 0.0, 1.0) * lift[src]
     angles = ang[src]
-    h = np.where(skin, params.skin_thickness, params.layer_height)
+    # epaisseur du cordon : nominale, fois le facteur de debit du point (`extrusion` > 0, relief facon Aeolis, limite
+    # #103 ; 1 hors relief, d'ou un E identique au bit)
+    h = np.where(skin, params.skin_thickness, params.layer_height) * np.where(ext > 0, ext, 1.0)
     fil_area = math.pi * (params.filament_diameter / 2) ** 2
     e = np.where(printing, seg * h * params.line_width * params.flow / fil_area, 0.0)
     move_e = np.where(last & printing[owner], e[owner], 0.0)
