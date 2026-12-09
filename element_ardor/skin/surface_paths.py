@@ -256,40 +256,40 @@ def merge_micro_zones(vertices, faces, areas, zone, zone_moment, last_access, mi
     pa, pb = fid[:-1][same], fid[1:][same]                     # paires de faces voisines
     elen = np.linalg.norm(vertices[key[:-1][same, 0]] - vertices[key[:-1][same, 1]], axis=1)
     radius = {}
+    members = _members(zone, len(zone_moment))                 # faces de chaque zone, croissantes, tenues a jour
+    pairs_of = _pairs_of_faces(pa, pb, len(faces))
 
     def inradius(z):
         if z not in radius:
-            key = hashlib.blake2b(vertices[faces[zone == z]].tobytes(), digest_size=16).digest()
+            key = hashlib.blake2b(vertices[faces[members[z]]].tobytes(), digest_size=16).digest()
             if key in cache:
                 radius[z] = cache[key]
                 return radius[z]
-            radius[z] = _inradius(vertices, faces[zone == z], micro_inradius)
+            radius[z] = _inradius(vertices, faces[members[z]], micro_inradius)
             cache[key] = radius[z]
         return radius[z]
+
+    def border_of(z):
+        pz = pairs_of(members[z])                              # paires croissantes : meme ordre qu'un masque global
+        za, zb = zone[pa[pz]], zone[pb[pz]]
+        touch = (za == z) ^ (zb == z)
+        return np.where(za == z, zb, za)[touch], elen[pz][touch]
 
     log = []
     changed = True
     while changed:
         changed = False
-        live = [z for z in moment if (zone == z).any()]
-        for z in sorted(live, key=lambda q: areas[zone == q].sum()):
-            if not (zone == z).any() or inradius(z) >= micro_inradius:
+        live = [z for z in moment if len(members[z])]
+        for z in sorted(live, key=lambda q: areas[members[q]].sum()):
+            if not len(members[z]) or inradius(z) >= micro_inradius:
                 continue
-            za, zb = zone[pa], zone[pb]
-            touch = (za == z) ^ (zb == z)
-            border = {}
-            for q, w in zip(np.where(za == z, zb, za)[touch], elen[touch]):
-                if q >= 0:
-                    border[int(q)] = border.get(int(q), 0.0) + float(w)
-            best = None
-            for q, length in border.items():
-                m = max(moment[z], moment[q])
-                if m <= last_access[(zone == z) | (zone == q)].min() and (best is None or length > best[1]):
-                    best = (q, length, m)
+            best = _best_neighbour(z, border_of(z), moment, last_access, members)
             if best is None:
                 continue
             q, length, m = best
-            zone[zone == z] = q
+            zone[members[z]] = q
+            members[q] = np.sort(np.concatenate([members[q], members[z]]))
+            members[z] = members[z][:0]
             log.append((z, q, moment[z], moment[q], m, length))
             moment[q] = m
             # la cible a grandi : son rayon ne peut que croitre (tout chemin d'un point de q vers le bord de la
@@ -299,13 +299,50 @@ def merge_micro_zones(vertices, faces, areas, zone, zone_moment, last_access, mi
                 radius.pop(q, None)
             changed = True
     remaining = {}
-    for z in [z for z in moment if (zone == z).any()]:
+    for z in [z for z in moment if len(members[z])]:
         if inradius(z) < micro_inradius:
-            za, zb = zone[pa], zone[pb]
-            touch = (za == z) ^ (zb == z)
-            has_neighbour = (np.where(za == z, zb, za)[touch] >= 0).any()
+            has_neighbour = (border_of(z)[0] >= 0).any()
             remaining[z] = "voisines inaccessibles" if has_neighbour else "isolee"
     return zone, moment, log, remaining
+
+
+def _best_neighbour(z, border, moment: dict, last_access, members: dict):
+    """Voisine de `z` a la plus longue frontiere commune (la premiere rencontree a egalite) dont la fusion reste
+    accessible : `(q, frontiere, moment de la fusion)`, ou None."""
+    lengths = {}
+    for q, w in zip(*border):
+        if q >= 0:
+            lengths[int(q)] = lengths.get(int(q), 0.0) + float(w)
+    best = None
+    for q, length in lengths.items():
+        m = max(moment[z], moment[q])
+        reach = min(last_access[members[z]].min(), last_access[members[q]].min())
+        if m <= reach and (best is None or length > best[1]):
+            best = (q, length, m)
+    return best
+
+
+def _members(zone: np.ndarray, n_zones: int) -> dict:
+    """{zone: indices croissants de ses faces} pour les zones 0..n_zones-1 (faces hors zone : -1, ignorees)."""
+    idx = np.flatnonzero(zone >= 0)
+    order = idx[np.argsort(zone[idx], kind="stable")]
+    return dict(enumerate(np.split(order, np.cumsum(np.bincount(zone[idx], minlength=n_zones))[:-1])))
+
+
+def _pairs_of_faces(pa: np.ndarray, pb: np.ndarray, n_faces: int):
+    """Fonction : faces -> indices croissants des paires (pa, pb) qui les touchent."""
+    fp = np.concatenate([pa, pb])
+    pid = np.tile(np.arange(len(pa)), 2)
+    o = np.argsort(fp, kind="stable")
+    fp, pid = fp[o], pid[o]
+    start = np.searchsorted(fp, np.arange(n_faces))
+    count = np.searchsorted(fp, np.arange(n_faces), side="right") - start
+
+    def pairs_of(ids):
+        s, c = start[ids], count[ids]
+        at = np.repeat(s - np.cumsum(c) + c, c) + np.arange(c.sum())
+        return np.unique(pid[at])
+    return pairs_of
 
 
 # --- registre des motifs (memes noms que surface_patterns.PATTERNS) ----------

@@ -422,15 +422,26 @@ def split_along_level(vertices, faces, phi, face_mask, level):
 
 
 
-def _faces_within(points: np.ndarray, tri: np.ndarray, centers: np.ndarray, radius: float) -> np.ndarray:
-    """Faces dont un sommet ou le centre est a `radius` (inclus) d'un point de `points`.
-    Meme resultat que la distance exacte comparee a `radius`, mais la requete est BORNEE (pas de recherche du plus
-    proche au-dela du rayon : l'immense majorite des faces en est loin) et parallele sur tous les coeurs."""
-    tree = cKDTree(points)
-    bound = np.nextafter(float(radius), np.inf)          # borne exclusive de scipy : `d <= radius` reste inclus
-    vertex_near = tree.query(tri.reshape(-1, 3), distance_upper_bound=bound, workers=-1)[0].reshape(-1, 3).min(axis=1)
-    centre_near = tree.query(centers, distance_upper_bound=bound, workers=-1)[0]
-    return np.minimum(vertex_near, centre_near) <= radius
+class _FacesWithin:
+    """Faces dont un sommet ou le centre est a `radius` (inclus) d'un point donne. Les arbres portent la SURFACE
+    (sommets, centres des faces), construits une fois par partition ; chaque lot de points (rognage, chaque contact
+    re-cale) n'interroge que son voisinage, au lieu d'un arbre par lot interroge par les 1,2 million de sommets de
+    faces (2,5 des 12 s d'une partition de la peau complete du Benchy)."""
+
+    def __init__(self, vertices: np.ndarray, faces: np.ndarray, centers: np.ndarray, radius: float):
+        self.faces, self.radius = faces, float(radius)
+        self.vertex_tree, self.centre_tree = cKDTree(vertices), cKDTree(centers)
+
+    def __call__(self, points: np.ndarray) -> np.ndarray:
+        near_v = np.zeros(self.vertex_tree.n, bool)
+        near_v[_flat(self.vertex_tree.query_ball_point(points, self.radius))] = True
+        out = near_v[self.faces].any(axis=1)
+        out[_flat(self.centre_tree.query_ball_point(points, self.radius))] = True
+        return out
+
+
+def _flat(lists) -> np.ndarray:
+    return np.fromiter((i for sub in lists for i in sub), dtype=np.intp)
 
 
 @dataclass(frozen=True)
@@ -462,15 +473,16 @@ def partition(z: SkinZones, shape: PartitionShape = PartitionShape(), trim_point
     status[~z.evaluated & (status == STATUS_RETAINED)] = STATUS_UNREACHABLE
     areas = z.areas
     centers = tri.mean(axis=1)
+    within = _FacesWithin(surf_vertices, faces, centers, trim_radius)
     if trim_points is not None:
         trim_pts = np.asarray(trim_points, dtype=float).reshape(-1, 3)
         if len(trim_pts):
-            status[(status == 0) & _faces_within(trim_pts, tri, centers, trim_radius)] = STATUS_OBJECT
+            status[(status == 0) & within(trim_pts)] = STATUS_OBJECT
     last_p2 = last.copy()
     for pts, at in (retime or ()):
         pts = np.asarray(pts, dtype=float).reshape(-1, 3)
         if len(pts):
-            sel = _faces_within(pts, tri, centers, trim_radius)
+            sel = within(pts)
             # a mi-chemin entre le moment propre de la face (le plus tot possible : la matiere voisine n'est montee
             # qu'a sa hauteur) et le moment fautif : l'ecart est divise par deux a chaque tour de la boucle de P5
             last[sel] = np.minimum(last[sel], np.minimum((moment[sel] + int(at)) // 2, int(at) - 1))
@@ -521,30 +533,47 @@ def _absorb_islands(f, areas2, movable, piece2, band, moment2, band_moments: dic
     if not len(kept):
         return band
     adj = face_adjacency(f[kept]).tocoo()
+    piece_k, moment_k, band_k = piece2[kept], moment2[kept], band[kept]
     for _round in range(3):
-        same = (piece2[kept][adj.row] == piece2[kept][adj.col]) & (band[kept][adj.row] == band[kept][adj.col])
+        same = (piece_k[adj.row] == piece_k[adj.col]) & (band_k[adj.row] == band_k[adj.col])
         g = coo_matrix((np.ones(same.sum()), (adj.row[same], adj.col[same])), shape=(len(kept),) * 2)
         n, comp = connected_components(g, directed=False)
         comp_area = np.bincount(comp, weights=areas2[kept], minlength=n)
+        members, border = _group_by(comp, n), _border_by_component(comp, adj, n)
         changed = False
         for c in np.flatnonzero(comp_area < max_area):
-            ids = np.flatnonzero(comp == c)
-            border = np.isin(adj.row, ids) & ~np.isin(adj.col, ids)
-            other = adj.col[border]
-            other = other[piece2[kept][other] == piece2[kept][ids[0]]]
+            ids = members[c]
+            other = border[c]
+            other = other[piece_k[other] == piece_k[ids[0]]]
             if not len(other):
                 continue
-            p = int(piece2[kept][ids[0]])
-            need = int(moment2[kept][ids].max())
-            bands, counts = np.unique(band[kept][other], return_counts=True)
+            p = int(piece_k[ids[0]])
+            need = int(moment_k[ids].max())
+            bands, counts = np.unique(band_k[other], return_counts=True)
             for b in bands[np.argsort(-counts)]:
                 if band_moments[p][b] >= need:
-                    band[kept[ids]] = b
+                    band_k[ids] = b
                     changed = True
                     break
+        band[kept] = band_k
         if not changed:
             break
     return band
+
+
+def _group_by(label, n: int) -> list:
+    """Indices de chaque etiquette 0..n-1, croissants (un tri stable au lieu d'un `label == c` par etiquette)."""
+    order = np.argsort(label, kind="stable")
+    return np.split(order, np.cumsum(np.bincount(label, minlength=n))[:-1])
+
+
+def _border_by_component(comp, adj, n: int) -> list:
+    """Pour chaque composante, faces voisines hors de la composante (`adj.col` des aretes qui en sortent), dans
+    l'ordre des aretes."""
+    out = comp[adj.row] != comp[adj.col]
+    rows, cols = adj.row[out], adj.col[out]
+    order = np.argsort(comp[rows], kind="stable")
+    return np.split(cols[order], np.cumsum(np.bincount(comp[rows], minlength=n))[:-1])
 
 
 def _connected_zones(f, areas2, status2, piece2, band, moment2):

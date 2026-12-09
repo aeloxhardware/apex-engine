@@ -13,7 +13,11 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
 - [x] Arbitrage de l'utilisateur (2026-12-09) : garder l'éventail sous les plafonds ; couches planes sous les dessus
   retirées du code (limite #103).
 - [x] Étape 3 : dernier recours (creuser puis peau) pour les dessus non suivis (toit de la cabine couvert, peau 67 → 36 s par remaillage plan ; restent cheminée emmêlée et écubiers, limite #103).
-- [ ] Paralléliser la partition P2 de la peau (109 s sur la peau complète du Benchy).
+- [x] Partition P2 de la peau : 112,6 → 38,7 s sur les 8 tours de la peau complète du Benchy, résultat identique
+  (îlots, micro-zones et faces proches des contacts groupés par index au lieu d'un masque sur 400 000 faces par
+  zone ; limite #99). Ce n'était pas un calcul à répartir sur des cœurs : les boucles étaient quadratiques.
+- [ ] Reste de la partition : rayons géodésiques des micro-zones au premier tour (~6 s ; potpourri3d garde le GIL,
+  fils inutiles, processus à mesurer). Peau complète : P4 trajectoires (~62 s) et P5 (~49 s) sont maintenant en tête.
 - [x] Bitte d'amarrage (trou de 2 mm rempli, couches déplacées en miettes, zone écrasée coupée après coup) et collier du toit autour de la cheminée (cordons de bord le long des coutures) : limite #103, contrat 20.
 - [ ] Restes : trou de la bitte encore rempli dans le chapeau avec la peau de l'interface (sans relief), couche qui traverse le trou vers z 11,4 (relief), dessus du tableau arrière en morceaux, traces de couture au pied de la cheminée.
 
