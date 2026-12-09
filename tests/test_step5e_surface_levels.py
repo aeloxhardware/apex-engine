@@ -161,3 +161,41 @@ def test_faces_by_level_gives_the_same_lines_as_a_full_scan(cylinder):
         full, hit_full = s5e.level_segments(v, f, phi, c)
         fast, hit_fast = s5e.level_segments(v, f, phi, c, cand)
         assert np.array_equal(np.sort(hit_full), np.sort(hit_fast))
+
+
+def _tube_and_shell(r_inner: float):
+    """(tube de rayon interieur `r_inner`, cylindre plein avec une coque interieure de meme rayon) : meme ligne de
+    niveau interieure, normales opposees."""
+    outer = trimesh.creation.cylinder(radius=R, height=H, sections=64)
+    inner = trimesh.creation.cylinder(radius=r_inner, height=H + 2.0, sections=32)
+    tube = outer.difference(inner, engine="manifold")
+    shell = trimesh.util.concatenate([outer, trimesh.creation.cylinder(radius=r_inner, height=H - 2.0, sections=32)])
+    for m in (tube, shell):
+        m.apply_translation([0.0, 0.0, H / 2])
+    return tube, shell
+
+
+def _flat_field(stl):
+    g = np.mgrid[-R:R:11j, -R:R:11j, 0:H:11j].reshape(3, -1).T
+    pts = np.vstack([stl.vertices, g[np.hypot(g[:, 0], g[:, 1]) < R - 0.3]])
+    tm = TetMesh(tet_vertices=pts, tetrahedra=Delaunay(pts).simplices)       # remplit le trou : maille trop grosse
+    return tm, ScalarField(values=pts[:, 2].copy())
+
+
+def test_a_hole_thinner_than_the_mesh_is_added_but_not_an_inner_shell():
+    """Completion : un TROU plus fin que la maille (bitte d'amarrage d'un Benchy, 2 mm) dans la matiere deja decrite
+    est ajoute (la surface du STL regarde vers l'interieur de la boucle) ; une coque interieure d'un modele non
+    etanche (meme cercle, normales vers l'exterieur) ne l'est pas."""
+    tube, shell = _tube_and_shell(0.8)
+    outer = np.column_stack([R * np.cos(np.linspace(0, 2 * np.pi, 129)), R * np.sin(np.linspace(0, 2 * np.pi, 129)),
+                             np.full(129, 5.0)])
+    for stl, expected in ((tube, 1), (shell, 0)):
+        tm, field = _flat_field(stl)
+        frame = (np.array([0.0, 0.0, 5.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
+        layer = Layer(id=0, contour_3d=[outer], region_ids=[0], local_frame=frame, isovalue=5.0)
+        md = _MeshData(np.asarray(stl.vertices), np.asarray(stl.faces))
+        out, report = s5e.run([layer], md, tm, field, {(0, 0)})
+        assert report.added == expected
+        if expected:
+            hole = out[0].contour_3d[-1]
+            assert np.abs(np.hypot(hole[:, 0], hole[:, 1]) - 0.8).max() < 0.05

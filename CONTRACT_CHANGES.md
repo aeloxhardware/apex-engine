@@ -4,6 +4,15 @@ Numero courant : voir `APEX_CONTRACT_VERSION` dans `config/schema.py` (copie dan
 `config/params.schema.json`, cle `x-apex-contract`). Regles : `apex/integration/RULES.md`, §4.1 et §9.
 Un changement INCOMPATIBLE incremente le numero et s'ajoute ici, avec ce que le consommateur doit faire.
 
+## Contrat 20 (2026-12-09) : le numero passe de 19 a 20 (G-code change par defaut et avec la peau)
+- Aucun champ ajoute ni retire.
+- Defaut : un trou plus fin que la maille tetraedrique (trou de 2 mm de la bitte d'amarrage d'un Benchy) n'est plus
+  rempli (etape 5e, limite #103). Mesure : Benchy +0,02 % de filament, death -0,05 %, trois autres modeles identiques.
+- Peau (`skin`, envoyee par l'interface) : sur une zone d'une surface decoupee, plus de cordon de bord le long des
+  coutures avec les zones voisines ; les lignes en phase vont jusqu'a la couture (collier du toit du Benchy).
+- Relief (`relief`, option) : contours des couches deplacees pris sur le STL, zone ecrasee retiree avant l'etape 6.
+- Ce que l'interface doit faire : `APEX_CONTRACT_VERSION = 20`, `pnpm schema:sync`.
+
 ## Contrat 19 (2026-12-08) : le numero passe de 18 a 19 (retour au G-code du contrat 17 par defaut)
 - `relief` : defaut `null` (etait actif). L'apercu du Benchy montre des anneaux sur le toit de la cabine et des parois
   en zigzag aux bords des dessus (limite #103) : le relief redevient une option. Le lissage `skin` envoye par

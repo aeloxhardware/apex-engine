@@ -13,12 +13,18 @@ Etape 6r (limite #103, 2026-12-08) : trajets des couches du relief facon Element
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 
 import numpy as np
+import shapely
+import shapely.affinity
+from scipy.spatial import cKDTree
 
 from core.mesh_types import Layer, ScalarField, TetMesh
 from element_ardor import step6_on_layer as on_layer
+
+_CROP_TILT_DEG = 20.0   # couches rognees avant l'etape 6 : normale du repere a moins de cet angle de la verticale
 
 
 @dataclass
@@ -41,6 +47,63 @@ def stage(layers: list[Layer], tet_mesh: TetMesh, scalar_field: ScalarField, rel
     print(f"[main]   relief : {crush.crushed}/{crush.points} point(s) ecrases, {crush.dropped_mm:.0f} mm non imprimes, "
           f"debit p1/p50/p99 {flow}")
     return layers
+
+
+def crop(layers: list[Layer], relief) -> tuple[list[Layer], int]:
+    """Couches dont la zone ECRASEE (`ReliefLayers.crushed_nodes`) est retiree du contour AVANT l'etape 6, comme chez
+    Aeolis : parois et remplissage sont generes autour de la partie imprimee, au lieu d'etre coupes apres (bouts de
+    paroi et de remplissage sans contour autour de la bitte d'amarrage d'un Benchy). Rend (couches, couches rognees).
+    Seules les couches a peu pres horizontales (normale du repere a moins de `_CROP_TILT_DEG` de la verticale) sont
+    rognees : la zone est calculee en (x, y), sur la grille du relief ; l'etape 6r coupe encore le reste."""
+    crushed = relief.crushed_nodes()
+    xs, ys = relief.relief.xs, relief.relief.ys
+    cell = float(xs[1] - xs[0])
+    out, count = list(layers), 0
+    for li, layer in enumerate(layers):
+        j = None if layer.isovalue is None or not layer.contour_3d else relief.plane(float(layer.isovalue))
+        frame = _frame(layer) if j is not None and crushed[j].any() else None
+        if frame is None or frame[3][2] < math.cos(math.radians(_CROP_TILT_DEG)):
+            continue
+        iy, ix = np.nonzero(crushed[j])
+        zone = shapely.union_all(shapely.box(xs[ix] - cell / 2, ys[iy] - cell / 2, xs[ix] + cell / 2, ys[iy] + cell / 2))
+        loops = _cropped_loops(layer.contour_3d, zone, frame)
+        if loops is not None:
+            out[li] = replace(layer, contour_3d=loops)
+            count += 1
+    return out, count
+
+
+def _cropped_loops(contour_3d: list, zone, frame):
+    """Boucles 3D (fermees) du contour moins la zone (x, y) ; None si la zone ne touche pas la couche."""
+    origin, u, v, n = frame
+    loops = [np.asarray(c, dtype=float) for c in contour_3d if len(c) >= 4]
+    local = [np.c_[(c - origin) @ u, (c - origin) @ v] for c in loops]
+    region = shapely.Polygon()
+    for p in local:
+        region = region.symmetric_difference(shapely.make_valid(shapely.Polygon(p)))
+    # zone (x, y) -> repere local : projection verticale sur le plan du repere (affine), puis (u, v)
+    a = np.array([[1.0, 0.0, -n[0] / n[2]], [0.0, 1.0, -n[1] / n[2]]]).T          # (x - ox, y - oy) -> 3D
+    m = np.c_[a.T @ u, a.T @ v].T
+    zone = shapely.affinity.affine_transform(zone, [m[0, 0], m[0, 1], m[1, 0], m[1, 1],
+                                                    -(m[0] @ origin[:2]), -(m[1] @ origin[:2])])
+    if not region.intersects(zone):
+        return None
+    kept = region.difference(zone)
+    ring_pts = [np.asarray(r.coords) for g in getattr(kept, "geoms", [kept]) if isinstance(g, shapely.Polygon)
+                and not g.is_empty for r in (g.exterior, *g.interiors)]
+    if not ring_pts:
+        return []
+    src = np.concatenate(local)
+    off = np.concatenate([(c - origin) @ n for c in loops])
+    tree = cKDTree(src)
+    out = []
+    for r in ring_pts:
+        dist, idx = tree.query(r, k=min(8, len(src)))
+        dist, idx = np.atleast_2d(dist), np.atleast_2d(idx)
+        w = 1.0 / np.maximum(dist, 1e-9) ** 2
+        c = np.where(dist[:, 0] < 1e-9, off[idx[:, 0]], (w * off[idx]).sum(axis=1) / w.sum(axis=1))
+        out.append(origin + r[:, :1] * u + r[:, 1:2] * v + c[:, None] * n)
+    return out
 
 
 def run(layers: list[Layer], relief, min_piece_length: float = 0.4) -> tuple[list[Layer], CrushReport]:

@@ -142,6 +142,19 @@ class ReliefLayers:
             last = np.where((gap >= floor) & (j_pt > j), f, last)
         return out
 
+    def crushed_nodes(self) -> np.ndarray:
+        """(plans, ny, nx) : noeud de la grille du relief ou la couche est ecrasee (meme regle que `flow`, aux noeuds)."""
+        out = np.zeros(self.relief.d.shape, dtype=bool)
+        t = self.touched
+        last = np.full(int(t.sum()), self.iso[0] - (self.iso[1] - self.iso[0]))
+        for j in range(len(self.planes)):
+            f = (np.interp(self.planes[j] + self.relief.d[j][t], self.w_planes, self.w_iso) if self.active[j]
+                 else np.full(len(last), self.iso[j]))
+            printed = f - last >= self.min_ratio * float(self._nominal(np.array([j]))[0])
+            out[j][t] = ~printed
+            last = np.where(printed, f, last)
+        return out
+
     def displaced_loops(self, layers: list) -> set:
         """Boucles (couche, boucle) que le relief deplace : leur contour n'est plus une ligne de niveau de phi (etape 5e
         sans objet)."""

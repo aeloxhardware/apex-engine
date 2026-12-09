@@ -101,7 +101,8 @@ AUTO = "auto"
 NARROW_INRADIUS = 2.0     # mm : zone plus etroite (distance au bord au plus cela) -> cordons le long du bord
 
 
-AUTO_INNER = "auto_inner"     # motif `auto` d'une zone d'une surface LARGE (`piece_widths`)
+AUTO_INNER = "auto_inner"
+_FAR_FROM_EDGE = 1e3          # mm : distance au bord d'une zone sans vrai bord (aucun cordon de bord, aucun rognage)     # motif `auto` d'une zone d'une surface LARGE (`piece_widths`)
 
 
 def auto_pattern(d_edge, inner: bool = False) -> str:
@@ -168,6 +169,8 @@ def zone_paths(zm, face_normals, style: ZoneStyle):
     fn = pattern
     if pattern == "strip_lines":                         # cordons le long des vrais bords : pas de cordon de bord
         kw, edge_rings = {"cut_segments": style.cut_segments}, 0
+    if pattern == "aligned_rectilinear" and style.cut_segments is not None and len(style.cut_segments):
+        d_edge = _real_edge_distance(zm, style.cut_segments, d_edge)
     if pattern == "hilbert":
         uv, frac = sp.hilbert_stretch(zm)
         if remedy == "B":
@@ -186,6 +189,19 @@ def zone_paths(zm, face_normals, style: ZoneStyle):
     res = sp.with_edge_ring(zm, fn, width, overlap, edge_rings, edge_overlap, d_edge=d_edge,
                             angle_deg=angle, order=order, **kw)
     return (*_finish(zm, face_normals, res, thickness), d_edge, warning)
+
+
+def _real_edge_distance(zm, cut_segments, d_edge):
+    """Distance aux VRAIS bords de la zone (sans les coutures avec les zones voisines de la meme surface). Le cordon de
+    bord ne suit que ces bords, et les lignes en phase vont jusqu'aux coutures, ou celles de la zone voisine les
+    prolongent : sur le collier du toit autour de la cheminee d'un Benchy (5 petites zones lissees a des moments
+    differents), un cordon de bord le long de chaque couture dessinait un lacis. Zone entierement bordee de coutures :
+    ni cordon ni rognage."""
+    from element_ardor.skin.surface_patterns import real_boundary_seeds
+    seeds, has_cut = real_boundary_seeds(zm, np.asarray(cut_segments, float).reshape(-1, 2, 3))
+    if not has_cut:
+        return d_edge
+    return zm.distance_to_curves(seeds) if seeds else np.full(len(zm.V), _FAR_FROM_EDGE)
 
 
 def _finish(zm, face_normals, res, thickness):
@@ -285,7 +301,7 @@ def _trace_zone(entry: dict, skin, faces, normals, pattern, angle, remedy, opts:
     thickness, width = opts.thickness, opts.width
     try:
         zm = sp.ZoneMesh(skin["vertices"], skin["faces"][faces])
-        cuts = zone_cut_segments(skin, faces) if pattern in (AUTO, "strip_lines") else None
+        cuts = zone_cut_segments(skin, faces) if pattern in (AUTO, AUTO_INNER, "strip_lines") else None
         paths, pnormals, _d, warning = zone_paths(
             zm, normals[faces],
             ZoneStyle(pattern, angle, opts.overlap, thickness, opts.order, width, opts.edge_rings, opts.edge_overlap,

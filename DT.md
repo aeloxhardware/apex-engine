@@ -14,6 +14,8 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
   retirées du code (limite #103).
 - [x] Étape 3 : dernier recours (creuser puis peau) pour les dessus non suivis (toit de la cabine couvert, peau 67 → 36 s par remaillage plan ; restent cheminée emmêlée et écubiers, limite #103).
 - [ ] Paralléliser la partition P2 de la peau (109 s sur la peau complète du Benchy).
+- [x] Bitte d'amarrage (trou de 2 mm rempli, couches déplacées en miettes, zone écrasée coupée après coup) et collier du toit autour de la cheminée (cordons de bord le long des coutures) : limite #103, contrat 20.
+- [ ] Restes : trou de la bitte encore rempli dans le chapeau avec la peau de l'interface (sans relief), couche qui traverse le trou vers z 11,4 (relief), dessus du tableau arrière en morceaux, traces de couture au pied de la cheminée.
 
 ## 2026-12-08 — Relief façon Element Aeolis intégré dans Ardor (décision de l'utilisateur, limite #103)
 - [x] Étapes 5r et 6r : couches de la chaleur déplacées d'un relief δ, peau parallèle aux dessus, couches écrasées non

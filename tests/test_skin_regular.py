@@ -84,3 +84,21 @@ def test_ilot_de_bande_rattache_sauf_face_re_calee():
     high = np.where(island, 10, 3)                           # la matiere dessous n'est pas la au moment 9
     out = zones._absorb_islands(f, areas, np.ones(len(f), bool), piece, band.copy(), high, band_moments, 15.0)
     assert (out[island] == 0).all()
+
+
+def test_lignes_en_phase_jusqu_aux_coutures_sans_cordon_de_bord():
+    """Zone d'une surface decoupee (collier du toit autour de la cheminee d'un Benchy) : la distance au bord ne compte
+    que les VRAIS bords ; a la couture, elle reste grande (ni cordon de bord ni rognage, les lignes vont jusqu'a la
+    couture). Zone toute bordee de coutures : aucun bord."""
+    from element_ardor.skin import paths
+    v, f = _grid(21, 21, 0.5)                               # 10 x 10 mm
+    left = np.flatnonzero(v[f].mean(axis=1)[:, 0] < 5.0)
+    zm = sp.ZoneMesh(v, f[left])
+    cut = np.array([[[5.0, 0.0, 0.0], [5.0, 10.0, 0.0]]])
+    d = paths._real_edge_distance(zm, cut, zm.distance_to_boundary())
+    on_cut = np.isclose(zm.V[:, 0], 5.0) & (zm.V[:, 1] > 3.0) & (zm.V[:, 1] < 7.0)
+    assert d[on_cut].min() > 2.9                            # couture : loin de tout vrai bord
+    assert np.allclose(d[np.isclose(zm.V[:, 0], 0.0)], 0.0, atol=1e-6)
+    sides = np.array([[[0, 0, 0], [5, 0, 0]], [[5, 0, 0], [5, 10, 0]], [[5, 10, 0], [0, 10, 0]], [[0, 10, 0], [0, 0, 0]]],
+                     float)
+    assert np.all(paths._real_edge_distance(zm, sides, zm.distance_to_boundary()) >= 100.0)

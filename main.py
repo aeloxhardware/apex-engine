@@ -467,6 +467,9 @@ def _toolpath2d_stage(params: PipelineParams, tet_mesh, scalar_field, layers, me
     """Etape 6 (+ 6r : couches du relief). Retourne `(layers, skin_result)`."""
     print("[main] Etape 6/10 - remplissage 2D par couche")
     skin_result = None
+    if relief is not None:         # zone ecrasee retiree du contour avant l'etape 6, comme chez Aeolis
+        layers, cropped = step6r_relief.crop(layers, relief)
+        print(f"[main]   relief : zone ecrasee retiree de {cropped} couche(s) avant l'etape 6")
     # avec le relief, le lissage n'est plus qu'un DERNIER RECOURS : sur les seuls dessus que le relief n'epouse pas
     only_near = None if relief is None else (relief.fallback, step5r_relief.FALLBACK_RADIUS)
     if params.skin is not None and relief is not None and not len(relief.fallback):
