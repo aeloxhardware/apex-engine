@@ -169,10 +169,14 @@ def test_crushed_zone_is_cut_from_the_contour_before_step6():
     square = np.array([[1, 1, 0], [9, 1, 0], [9, 9, 0], [1, 9, 0], [1, 1, 0]], float)
     layer = dataclasses.replace(_flat_layer(rel, 3, [], []), contour_3d=[square + [0, 0, rel.iso[3]]],
                                 toolpath_2d=None, toolpath_kinds=None, segment_colors=None)
-    (out,), count = step6r_relief.crop([layer], rel)
+    (out,), count = step6r_relief.crop([layer], rel, 0.4)
     assert count == 1
     (loop,) = out.contour_3d
-    assert loop[:, 0].max() == pytest.approx(4.75, abs=1e-6) and loop[:, 0].min() == pytest.approx(1.0)
+    assert 4.5 <= loop[:, 0].max() < 5.0 and loop[:, 0].min() == pytest.approx(1.0)   # bord interpole, sans escalier
     assert np.allclose(loop[:, 2], rel.iso[3])
     untouched = dataclasses.replace(layer, isovalue=float(rel.iso[5]))
-    assert step6r_relief.crop([untouched], rel)[1] == 0
+    assert step6r_relief.crop([untouched], rel, 0.4)[1] == 0
+    # ce qui reste contre la zone, plus etroit qu'un cordon, part avec elle (aucun cordon n'y tient)
+    strip = np.array([[4.7, 1, 0], [9, 1, 0], [9, 9, 0], [4.7, 9, 0], [4.7, 1, 0]], float)
+    sliver = dataclasses.replace(layer, contour_3d=[strip + [0, 0, rel.iso[3]]])
+    assert step6r_relief.crop([sliver], rel, 0.4)[0][0].contour_3d == []

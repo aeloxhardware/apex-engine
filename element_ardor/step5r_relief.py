@@ -43,7 +43,10 @@ FALLBACK_RADIUS = 1.0  # mm : faces de la surface lissees en dernier recours aut
 @dataclass(frozen=True)
 class ReliefParams:
     """Relief facon Aeolis (limite #103). `PipelineParams.relief = None` : couches = isosurfaces de la chaleur."""
-    angle_deg: float = 45.0          # pente maximale des dessus suivis (raccords plafonnes a 70 deg, voir Aeolis)
+    # pente maximale des raccords ; les dessus suivis restent plafonnes a 45 deg (`_FOLLOW_ANGLE_DEG` d'Aeolis). A 45,
+    # le raccord entre la peau du plat-bord et la bitte d'un Benchy s'etalait sur 1,8 mm du bastingage, en eventail de
+    # bouts de parois ; a 70, comme Aeolis le permet, il reste dans la bitte (limite #103, 2026-12-10)
+    angle_deg: float = 70.0
     reach: Optional[float] = None    # amplitude maximale (mm) ; None : longueur de buse du profil (`toolhead_envelope`)
     cell: float = 0.25               # cellule de la grille du relief (mm)
     vertical_tilt_deg: float = 20.0  # dessus suivis seulement si grad(phi) est a moins de cet angle de la verticale
@@ -144,15 +147,21 @@ class ReliefLayers:
 
     def crushed_nodes(self) -> np.ndarray:
         """(plans, ny, nx) : noeud de la grille du relief ou la couche est ecrasee (meme regle que `flow`, aux noeuds)."""
-        out = np.zeros(self.relief.d.shape, dtype=bool)
+        return self.crush_margin() < 0
+
+    def crush_margin(self) -> np.ndarray:
+        """(plans, ny, nx) : epaisseur de la couche au noeud moins le seuil d'ecrasement (meme regle que `flow`) ;
+        negative = ecrasee. Continue entre les noeuds : sa ligne de niveau 0 borne la zone ecrasee sans l'escalier
+        des cases de la grille. +inf hors du relief."""
+        out = np.full(self.relief.d.shape, np.inf)
         t = self.touched
         last = np.full(int(t.sum()), self.iso[0] - (self.iso[1] - self.iso[0]))
         for j in range(len(self.planes)):
             f = (np.interp(self.planes[j] + self.relief.d[j][t], self.w_planes, self.w_iso) if self.active[j]
                  else np.full(len(last), self.iso[j]))
-            printed = f - last >= self.min_ratio * float(self._nominal(np.array([j]))[0])
-            out[j][t] = ~printed
-            last = np.where(printed, f, last)
+            margin = f - last - self.min_ratio * float(self._nominal(np.array([j]))[0])
+            out[j][t] = margin
+            last = np.where(margin >= 0, f, last)
         return out
 
     def displaced_loops(self, layers: list) -> set:

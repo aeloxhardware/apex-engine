@@ -19,6 +19,10 @@ Détail technique : `CLAUDE.md` (limites #56 à #75) ; récapitulatif de session
 - [ ] Reste de la partition : rayons géodésiques des micro-zones au premier tour (~6 s ; potpourri3d garde le GIL,
   fils inutiles, processus à mesurer). Peau complète : P4 trajectoires (~62 s) et P5 (~49 s) sont maintenant en tête.
 - [x] Bitte d'amarrage (trou de 2 mm rempli, couches déplacées en miettes, zone écrasée coupée après coup) et collier du toit autour de la cheminée (cordons de bord le long des coutures) : limite #103, contrat 20.
+- [x] Arrière du Benchy en relief : raccords à 70° (plus d'éventail de bouts de parois sur le bastingage, chapeau
+  de la bitte en anneau), zone écrasée découpée sur la ligne de niveau de la marge, sans miettes ; limite #103.
+- [ ] Relief : couche dans le fond du trou de la bitte, petits paquets à sa jonction avec le bastingage,
+  bourrelet dentelé au pied de la cabine. Interface : « Surface-conformal » envoie `skin`, pas `relief`.
 - [ ] Restes : trou de la bitte encore rempli dans le chapeau avec la peau de l'interface (sans relief), couche qui traverse le trou vers z 11,4 (relief), dessus du tableau arrière en morceaux, traces de couture au pied de la cheminée.
 
 ## 2026-12-08 — Relief façon Element Aeolis intégré dans Ardor (décision de l'utilisateur, limite #103)

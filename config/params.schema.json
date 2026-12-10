@@ -1421,7 +1421,7 @@
    "description": "Relief facon Aeolis (limite #103). `PipelineParams.relief = None` : couches = isosurfaces de la chaleur.",
    "properties": {
     "angle_deg": {
-     "default": 45.0,
+     "default": 70.0,
      "type": "number"
     },
     "cell": {

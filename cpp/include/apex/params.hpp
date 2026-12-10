@@ -266,7 +266,7 @@ struct SkinParams {
 };
 
 struct ReliefParams {
-    double angle_deg{45.0};
+    double angle_deg{70.0};
     std::optional<double> reach{std::nullopt};
     double cell{0.25};
     double vertical_tilt_deg{20.0};

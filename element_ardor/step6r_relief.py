@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 
+import contourpy
 import numpy as np
 import shapely
 import shapely.affinity
@@ -24,7 +25,9 @@ from scipy.spatial import cKDTree
 from core.mesh_types import Layer, ScalarField, TetMesh
 from element_ardor import step6_on_layer as on_layer
 
-_CROP_TILT_DEG = 20.0   # couches rognees avant l'etape 6 : normale du repere a moins de cet angle de la verticale
+_CROP_TILT_DEG = 20.0
+_FAR = 1e3            # marge des noeuds hors du relief (jamais ecrases), finie pour contourpy
+# couches rognees avant l'etape 6 : normale du repere a moins de cet angle de la verticale
 
 
 @dataclass
@@ -49,31 +52,54 @@ def stage(layers: list[Layer], tet_mesh: TetMesh, scalar_field: ScalarField, rel
     return layers
 
 
-def crop(layers: list[Layer], relief) -> tuple[list[Layer], int]:
-    """Couches dont la zone ECRASEE (`ReliefLayers.crushed_nodes`) est retiree du contour AVANT l'etape 6, comme chez
-    Aeolis : parois et remplissage sont generes autour de la partie imprimee, au lieu d'etre coupes apres (bouts de
-    paroi et de remplissage sans contour autour de la bitte d'amarrage d'un Benchy). Rend (couches, couches rognees).
+def crop(layers: list[Layer], relief, min_width: float) -> tuple[list[Layer], int]:
+    """Couches dont la zone ECRASEE (`ReliefLayers.crush_margin` < 0) est retiree du contour AVANT l'etape 6, comme
+    chez Aeolis : parois et remplissage sont generes autour de la partie imprimee, au lieu d'etre coupes apres (bouts
+    de paroi et de remplissage sans contour autour de la bitte d'amarrage d'un Benchy). Rend (couches, couches rognees).
+    La zone suit la ligne de niveau 0 de la marge, interpolee entre les noeuds (une union de cases de la grille
+    decoupait le bastingage du Benchy en escalier) ; ce qui reste contre elle plus etroit que `min_width` (largeur
+    du cordon) est retire aussi : aucun cordon n'y tient, l'etape 6 en faisait des miettes.
     Seules les couches a peu pres horizontales (normale du repere a moins de `_CROP_TILT_DEG` de la verticale) sont
     rognees : la zone est calculee en (x, y), sur la grille du relief ; l'etape 6r coupe encore le reste."""
-    crushed = relief.crushed_nodes()
+    margin = relief.crush_margin()
     xs, ys = relief.relief.xs, relief.relief.ys
-    cell = float(xs[1] - xs[0])
     out, count = list(layers), 0
     for li, layer in enumerate(layers):
         j = None if layer.isovalue is None or not layer.contour_3d else relief.plane(float(layer.isovalue))
-        frame = _frame(layer) if j is not None and crushed[j].any() else None
+        frame = _frame(layer) if j is not None and (margin[j] < 0).any() else None
         if frame is None or frame[3][2] < math.cos(math.radians(_CROP_TILT_DEG)):
             continue
-        iy, ix = np.nonzero(crushed[j])
-        zone = shapely.union_all(shapely.box(xs[ix] - cell / 2, ys[iy] - cell / 2, xs[ix] + cell / 2, ys[iy] + cell / 2))
-        loops = _cropped_loops(layer.contour_3d, zone, frame)
+        loops = _cropped_loops(layer.contour_3d, _crushed_zone(xs, ys, margin[j]), frame, min_width)
         if loops is not None:
             out[li] = replace(layer, contour_3d=loops)
             count += 1
     return out, count
 
 
-def _cropped_loops(contour_3d: list, zone, frame):
+def _crushed_zone(xs: np.ndarray, ys: np.ndarray, margin: np.ndarray):
+    """Zone (x, y) ou la marge d'epaisseur est negative, bornee par sa ligne de niveau 0 (contourpy)."""
+    z = np.where(np.isfinite(margin), margin, _FAR)
+    gen = contourpy.contour_generator(x=xs, y=ys, z=z, fill_type=contourpy.FillType.OuterOffset)
+    points, offsets = gen.filled(-_FAR * 2, 0.0)
+    polys = []
+    for pts, off in zip(points, offsets):
+        rings = [pts[a:b] for a, b in zip(off[:-1], off[1:]) if b - a >= 4]
+        if rings:
+            polys.append(shapely.make_valid(shapely.Polygon(rings[0], rings[1:])))
+    return shapely.union_all(polys) if polys else shapely.Polygon()
+
+
+def _without_slivers(kept, zone, min_width: float):
+    """`kept` sans ses parties plus etroites que `min_width` qui touchent `zone` (le bord d'origine du contour, loin
+    de la zone, n'est pas retouche)."""
+    opened = kept.buffer(-min_width / 2).buffer(min_width / 2)
+    thin = kept.difference(opened)
+    near = zone.buffer(min_width * 0.05)
+    drop = [g for g in getattr(thin, "geoms", [thin]) if not g.is_empty and g.intersects(near)]
+    return kept.difference(shapely.union_all(drop)) if drop else kept
+
+
+def _cropped_loops(contour_3d: list, zone, frame, min_width: float):
     """Boucles 3D (fermees) du contour moins la zone (x, y) ; None si la zone ne touche pas la couche."""
     origin, u, v, n = frame
     loops = [np.asarray(c, dtype=float) for c in contour_3d if len(c) >= 4]
@@ -88,7 +114,7 @@ def _cropped_loops(contour_3d: list, zone, frame):
                                                     -(m[0] @ origin[:2]), -(m[1] @ origin[:2])])
     if not region.intersects(zone):
         return None
-    kept = region.difference(zone)
+    kept = _without_slivers(region.difference(zone), zone, min_width)
     ring_pts = [np.asarray(r.coords) for g in getattr(kept, "geoms", [kept]) if isinstance(g, shapely.Polygon)
                 and not g.is_empty for r in (g.exterior, *g.interiors)]
     if not ring_pts:
