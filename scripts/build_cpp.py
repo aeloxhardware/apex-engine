@@ -10,8 +10,13 @@ capture l'environnement produit par `vcvars64.bat`, puis lance cmake/ninja
 dedans - de sorte qu'une seule commande suffise, sans terminal developpeur
 prealable.
 
+Sous macOS et Linux, le compilateur du systeme (clang, g++) est deja dans le
+PATH : pas d'environnement a capturer, cmake (et ninja s'il est present) sont
+pris dans le venv puis dans le PATH. Le module produit est alors un `.so`.
+
 Usage :
-    .venv\\Scripts\\python.exe scripts/build_cpp.py [--clean] [--debug]
+    .venv\\Scripts\\python.exe scripts/build_cpp.py [--clean] [--debug]   (Windows)
+    .venv/bin/python scripts/build_cpp.py [--clean] [--debug]             (macOS, Linux)
 """
 
 from __future__ import annotations
@@ -79,6 +84,45 @@ def _msvc_environment() -> dict[str, str]:
     return env
 
 
+def _windows_toolchain() -> tuple[dict[str, str], Path, Path]:
+    """Environnement MSVC, cmake et ninja du venv (Windows)."""
+    env = _msvc_environment()
+    # cmake et ninja sont installes DANS le venv (paquets pip) : on les appelle
+    # par leur chemin absolu plutot que de dependre du PATH.
+    scripts_dir = Path(sys.executable).parent
+    cmake = scripts_dir / "cmake.exe"
+    # Le lanceur Scripts/cmake.exe du paquet pip a cesse de fonctionner
+    # (code 1 sans aucune sortie, constate le 2026-09-30) alors que le binaire
+    # qu'il enveloppe marche : on appelle ce binaire directement s'il existe.
+    try:
+        import cmake as _cmake_pkg  # noqa: PLC0415
+        real = Path(_cmake_pkg.CMAKE_BIN_DIR) / "cmake.exe"
+        if real.is_file():
+            cmake = real
+    except (ImportError, AttributeError):
+        pass
+    if not cmake.is_file():
+        raise SystemExit(f"cmake introuvable dans le venv : {cmake}\nFaire : pip install cmake ninja")
+    return env, cmake, scripts_dir / "ninja.exe"
+
+
+def _posix_toolchain() -> tuple[dict[str, str], Path, Path | None]:
+    """macOS, Linux : compilateur du systeme ; cmake et ninja du venv, sinon du PATH (ninja facultatif)."""
+    scripts_dir = Path(sys.executable).parent
+
+    def find(name: str) -> Path | None:
+        local = scripts_dir / name
+        if local.is_file():
+            return local
+        found = shutil.which(name)
+        return Path(found) if found else None
+
+    cmake = find("cmake")
+    if cmake is None:
+        raise SystemExit("cmake introuvable (venv et PATH).\nFaire : pip install cmake ninja")
+    return dict(os.environ), cmake, find("ninja")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clean", action="store_true", help="Supprime cpp/build avant de configurer")
@@ -103,26 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[build_cpp] suppression de {BUILD_DIR}")
         shutil.rmtree(BUILD_DIR)
 
-    env = _msvc_environment()
+    env, cmake, ninja = _windows_toolchain() if os.name == "nt" else _posix_toolchain()
     build_type = "Debug" if args.debug else "Release"
-
-    # cmake et ninja sont installes DANS le venv (paquets pip) : on les appelle
-    # par leur chemin absolu plutot que de dependre du PATH.
-    scripts_dir = Path(sys.executable).parent
-    cmake = scripts_dir / "cmake.exe"
-    # Le lanceur Scripts/cmake.exe du paquet pip a cesse de fonctionner
-    # (code 1 sans aucune sortie, constate le 2026-09-30) alors que le binaire
-    # qu'il enveloppe marche : on appelle ce binaire directement s'il existe.
-    try:
-        import cmake as _cmake_pkg  # noqa: PLC0415
-        real = Path(_cmake_pkg.CMAKE_BIN_DIR) / "cmake.exe"
-        if real.is_file():
-            cmake = real
-    except (ImportError, AttributeError):
-        pass
-    ninja = scripts_dir / "ninja.exe"
-    if not cmake.is_file():
-        raise SystemExit(f"cmake introuvable dans le venv : {cmake}\nFaire : pip install cmake ninja")
 
     import pybind11  # noqa: PLC0415 - dependance de build, pas d'execution
 
@@ -131,8 +157,7 @@ def main(argv: list[str] | None = None) -> int:
 
     configure = [
         str(cmake), "-S", str(CPP_DIR), "-B", str(BUILD_DIR),
-        "-G", "Ninja",
-        f"-DCMAKE_MAKE_PROGRAM={ninja}",
+        *(["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}"] if ninja else []),
         f"-DCMAKE_BUILD_TYPE={build_type}",
         f"-DPython_EXECUTABLE={sys.executable}",
         f"-Dpybind11_DIR={pybind11.get_cmake_dir()}",
@@ -144,12 +169,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print("[build_cpp] compilation...")
-    if subprocess.run([str(cmake), "--build", str(BUILD_DIR)], env=env).returncode != 0:
+    if subprocess.run([str(cmake), "--build", str(BUILD_DIR), "--parallel"], env=env).returncode != 0:
         return 1
 
-    produced = sorted(LIB_DIR.glob("apex_core*.pyd"))
+    produced = sorted(LIB_DIR.glob("apex_core*.pyd")) + sorted(LIB_DIR.glob("apex_core*.so"))
     if not produced:
-        print(f"[build_cpp] ECHEC : aucun .pyd produit dans {LIB_DIR}")
+        print(f"[build_cpp] ECHEC : aucun module apex_core (.pyd / .so) produit dans {LIB_DIR}")
         return 1
     for path in produced:
         print(f"[build_cpp] OK -> {path}")

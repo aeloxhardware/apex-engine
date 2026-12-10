@@ -50,6 +50,25 @@ jobs:
         run: |
           python -m pytest -q -p no:cacheprovider $([ "${{ matrix.native }}" = 1 ] && echo --native) tests $(sed -n 's/^\(tests[^ #]*\).*/--deselect \1/p' tests/known_failures.txt)
 
+  macos:
+    # Mac à puce Apple (ARM, clang) : le noyau natif s'y compile avec scripts/build_cpp.py et toute la suite tourne
+    # en natif. Informatif tant que l'équivalence C++/Python n'a pas été mesurée sur ARM (fonctions mathématiques
+    # de la libm différentes de celles de Windows et Linux) : ce job ne bloque pas les autres.
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Dépendances figées (empreintes vérifiées)
+        run: python -m pip install --require-hashes -r requirements.lock
+      - name: Noyau natif (clang)
+        run: python scripts/build_cpp.py
+      - name: Tests (natif)
+        run: |
+          python -m pytest -q -p no:cacheprovider --native tests $(sed -n 's/^\(tests[^ #]*\).*/--deselect \1/p' tests/known_failures.txt)
+
   echecs-connus:
     # Visibilité des échecs connus : ce job échoue tant que PRE-001 n'est pas résolu, sans bloquer les autres.
     runs-on: ubuntu-latest
