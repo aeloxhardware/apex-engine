@@ -138,13 +138,6 @@ add_executable(apex_tetgen_worker
 )
 target_compile_definitions(apex_tetgen_worker PRIVATE TETLIBRARY)
 target_include_directories(apex_tetgen_worker PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/tetgen)
-# Predicats exacts de Shewchuk (predicates.cxx) : ils supposent chaque operation flottante arrondie
-# separement. clang sur ARM (Mac a puce Apple) fusionne par defaut a*b+c en FMA, ce qui fausse les
-# predicats (maillage tetraedrique refuse, test sphere de test_cpp_equivalence_stages sur macOS) :
-# meme regle que apex_core, jamais de contraction. Sans effet sur x86 (pas de FMA par defaut).
-if(NOT MSVC)
-  target_compile_options(apex_tetgen_worker PRIVATE -O2 -ffp-contract=off)
-endif()
 set_target_properties(apex_tetgen_worker PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${APEX_LIB_DIR}
   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${APEX_LIB_DIR})
