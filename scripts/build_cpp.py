@@ -142,6 +142,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.dev:
         BUILD_DIR = CPP_DIR / args.dev_name
         LIB_DIR = BUILD_DIR / "lib"
+    elif os.name != "nt":
+        # cpp/build/ est suivi par git avec un cache CMake de Windows, que CMake refuse ailleurs :
+        # dossier de construction propre a la plateforme (cpp/build_darwin, cpp/build_linux).
+        BUILD_DIR = CPP_DIR / f"build_{sys.platform}"
 
     if args.clean and BUILD_DIR.exists():
         print(f"[build_cpp] suppression de {BUILD_DIR}")

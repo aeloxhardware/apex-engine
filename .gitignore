@@ -22,6 +22,8 @@ tetgen-tmpfile_skipped.*
 cpp/build/
 cpp/lib/
 cpp/build_dev*/
+cpp/build_darwin/
+cpp/build_linux/
 cpp/build_old_*/
 
 # Espace de recherche externe : clones de projets tiers (S3-Slicer,
